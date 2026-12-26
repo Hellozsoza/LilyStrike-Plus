@@ -4,8 +4,14 @@
 #include "ir.h"
 #include "pins.h"
 #include "config.h"
+#include "hw.h"
 #include <IRremoteESP8266.h>
 #include <IRsend.h>
+#include <IRrecv.h>
+#include <IRutils.h>
+#include <ArduinoJson.h>
+#include <SD_MMC.h>
+#include <LittleFS.h>
 
 namespace ir {
 
@@ -494,6 +500,239 @@ String brandsJson() {
     }
     out += "]}";
     return out;
+}
+
+// ============================================================================
+// IR Recording (external 38 kHz IR receiver on Qwiic GPIO44 / GPIO43)
+// ============================================================================
+static IRrecv* s_irrecv = nullptr;
+static decode_results s_res;
+static bool s_recording = false;
+static uint8_t s_recvPin = PIN_IR_RECV;
+
+struct CapturedIr {
+    bool     valid = false;
+    uint32_t seq   = 0;
+    String   proto;
+    String   codeHex;
+    uint16_t bits  = 0;
+    String   rawCsv;
+    uint16_t rawCount = 0;
+    uint16_t khz   = 38;
+};
+static CapturedIr s_cap;
+
+static bool isValidRecvPin(uint8_t pin) {
+    // Allow Qwiic pins (44, 43) and optional spare I2C/PDM pins (10, 11, 8, 9)
+    return pin == 44 || pin == 43 || pin == 10 || pin == 11 || pin == 8 || pin == 9;
+}
+
+bool startRecord(uint8_t pin) {
+    if (!isValidRecvPin(pin)) pin = PIN_IR_RECV;
+    irLock();
+    if (s_irrecv && s_recvPin != pin) {
+        s_irrecv->disableIRIn();
+        delete s_irrecv;
+        s_irrecv = nullptr;
+    }
+    s_recvPin = pin;
+    if (!s_irrecv) {
+        s_irrecv = new IRrecv(s_recvPin, 512, 50, true);
+    }
+    s_irrecv->enableIRIn();
+    s_irrecv->resume();
+    s_recording = true;
+    irUnlock();
+    logLine("ir: recording started on GPIO" + String(s_recvPin));
+    return true;
+}
+
+void stopRecord() {
+    irLock();
+    s_recording = false;
+    if (s_irrecv) s_irrecv->disableIRIn();
+    irUnlock();
+    logLine("ir: recording stopped");
+}
+
+bool isRecording() { return s_recording; }
+
+void handle() {
+    if (!s_recording || !s_irrecv) return;
+    if (!s_irrecv->decode(&s_res)) return;
+
+    if (!s_res.repeat && s_res.rawlen > 4) {
+        irLock();
+        s_cap.valid = true;
+        s_cap.seq++;
+        s_cap.proto = typeToString(s_res.decode_type);
+        s_cap.codeHex = "0x" + uint64ToString(s_res.value, 16);
+        s_cap.bits = s_res.bits;
+        s_cap.khz = 38;
+
+        uint16_t rawLen = getCorrectedRawLength(&s_res);
+        uint16_t* rawArr = resultToRawArray(&s_res);
+        s_cap.rawCsv = "";
+        s_cap.rawCount = 0;
+        if (rawArr) {
+            uint16_t limit = rawLen > 256 ? 256 : rawLen;
+            s_cap.rawCsv.reserve(limit * 6);
+            for (uint16_t i = 0; i < limit; i++) {
+                if (i) s_cap.rawCsv += ",";
+                s_cap.rawCsv += String(rawArr[i]);
+            }
+            s_cap.rawCount = limit;
+            delete[] rawArr;
+        }
+        String logMsg = "ir: captured " + s_cap.proto + " " + s_cap.codeHex +
+                        " (" + String(s_cap.bits) + "b, " + String(s_cap.rawCount) + " raw)";
+        irUnlock();
+        logLine(logMsg);
+    }
+    s_irrecv->resume();
+}
+
+String recordStatusJson() {
+    JsonDocument doc;
+    irLock();
+    doc["recording"]  = s_recording;
+    doc["pin"]        = s_recvPin;
+    doc["hasCapture"] = s_cap.valid;
+    doc["seq"]        = s_cap.seq;
+    if (s_cap.valid) {
+        doc["proto"]    = s_cap.proto;
+        doc["code"]     = s_cap.codeHex;
+        doc["bits"]     = s_cap.bits;
+        doc["raw"]      = s_cap.rawCsv;
+        doc["rawCount"] = s_cap.rawCount;
+        doc["khz"]      = s_cap.khz;
+    }
+    irUnlock();
+    String out;
+    serializeJson(doc, out);
+    return out;
+}
+
+// ============================================================================
+// Saved Custom / Recorded IR Buttons (/ir_codes.json on SD or LittleFS)
+// ============================================================================
+static const char* kIrCodesPath = "/ir_codes.json";
+
+static fs::FS& irStoreFs() {
+    if (hw::sdMount()) return SD_MMC;
+    return LittleFS;
+}
+
+static void loadSavedDoc(JsonDocument& doc) {
+    fs::FS& fs = irStoreFs();
+    if (!fs.exists(kIrCodesPath)) {
+        doc.to<JsonArray>();
+        return;
+    }
+    File f = fs.open(kIrCodesPath, FILE_READ);
+    if (!f) { doc.to<JsonArray>(); return; }
+    DeserializationError err = deserializeJson(doc, f);
+    f.close();
+    if (err || !doc.is<JsonArray>()) doc.to<JsonArray>();
+}
+
+static bool writeSavedDoc(const JsonDocument& doc) {
+    fs::FS& fs = irStoreFs();
+    File f = fs.open(kIrCodesPath, FILE_WRITE);
+    if (!f) return false;
+    bool ok = (serializeJson(doc, f) > 0);
+    f.close();
+    return ok;
+}
+
+String savedListJson() {
+    JsonDocument doc;
+    loadSavedDoc(doc);
+    String out;
+    serializeJson(doc, out);
+    return out;
+}
+
+bool saveCode(const String& name, const String& proto, const String& codeHex,
+              uint16_t bits, const String& rawCsv, uint16_t khz) {
+    String clean = name;
+    clean.trim();
+    if (!clean.length() || clean.length() > 40) return false;
+    if (!rawCsv.length() && !codeHex.length()) return false;
+
+    JsonDocument doc;
+    loadSavedDoc(doc);
+    JsonArray arr = doc.as<JsonArray>();
+
+    // Update existing entry with same name if present
+    for (JsonObject obj : arr) {
+        if (String(obj["name"] | "") == clean) {
+            obj["proto"] = proto;
+            obj["code"]  = codeHex;
+            obj["bits"]  = bits;
+            obj["raw"]   = rawCsv;
+            obj["khz"]   = khz ? khz : 38;
+            return writeSavedDoc(doc);
+        }
+    }
+    if (arr.size() >= 64) return false;
+    JsonObject obj = arr.add<JsonObject>();
+    obj["name"]  = clean;
+    obj["proto"] = proto;
+    obj["code"]  = codeHex;
+    obj["bits"]  = bits;
+    obj["raw"]   = rawCsv;
+    obj["khz"]   = khz ? khz : 38;
+    return writeSavedDoc(doc);
+}
+
+bool deleteSavedCode(const String& name) {
+    JsonDocument doc;
+    loadSavedDoc(doc);
+    JsonArray arr = doc.as<JsonArray>();
+    for (size_t i = 0; i < arr.size(); i++) {
+        if (String(arr[i]["name"] | "") == name) {
+            arr.remove(i);
+            return writeSavedDoc(doc);
+        }
+    }
+    return false;
+}
+
+bool sendSavedCode(const String& name) {
+    JsonDocument doc;
+    loadSavedDoc(doc);
+    JsonArray arr = doc.as<JsonArray>();
+    for (JsonObject obj : arr) {
+        if (String(obj["name"] | "") != name) continue;
+        String proto   = obj["proto"] | "";
+        String codeHex = obj["code"]  | "";
+        uint16_t bits  = obj["bits"]  | 0;
+        String rawCsv  = obj["raw"]   | "";
+        uint16_t khz   = obj["khz"]   | 38;
+
+        String pUp = proto; pUp.toUpperCase();
+        if (pUp.length() && pUp != "UNKNOWN" && pUp != "RAW" && codeHex.length()) {
+            uint64_t val = strtoull(codeHex.c_str(), nullptr, 0);
+            if (sendProtocol(pUp, val, bits)) return true;
+        }
+        if (rawCsv.length()) {
+            static uint16_t rawBuf[256];
+            uint16_t n = 0;
+            int start = 0;
+            while (start < (int)rawCsv.length() && n < 256) {
+                int comma = rawCsv.indexOf(',', start);
+                String tok = (comma < 0) ? rawCsv.substring(start) : rawCsv.substring(start, comma);
+                tok.trim();
+                if (tok.length()) rawBuf[n++] = (uint16_t)tok.toInt();
+                if (comma < 0) break;
+                start = comma + 1;
+            }
+            if (n > 0) return sendRaw(rawBuf, n, khz ? khz : 38);
+        }
+        return false;
+    }
+    return false;
 }
 
 } // namespace ir

@@ -1441,6 +1441,59 @@ static void hIrTbgStatus() {
               ",\"progress\":" + String(ir::tvBGoneProgress()) +
               ",\"total\":" + String(ir::tvBGoneTotal()) + "}");
 }
+static void hIrRecStart() {
+    requireAuth(); if (!isAuthed()) return;
+    uint8_t pin = PIN_IR_RECV;
+    JsonDocument doc;
+    if (!deserializeJson(doc, server.arg("plain")) && doc["pin"].is<int>()) {
+        pin = (uint8_t)doc["pin"].as<int>();
+    }
+    ir::startRecord(pin);
+    json(200, ir::recordStatusJson());
+}
+static void hIrRecStop() {
+    requireAuth(); if (!isAuthed()) return;
+    ir::stopRecord();
+    json(200, ir::recordStatusJson());
+}
+static void hIrRecStatus() {
+    requireAuth(); if (!isAuthed()) return;
+    json(200, ir::recordStatusJson());
+}
+static void hIrSavedList() {
+    requireAuth(); if (!isAuthed()) return;
+    json(200, ir::savedListJson());
+}
+static void hIrSavedSave() {
+    requireAuth(); if (!isAuthed()) return;
+    JsonDocument doc;
+    if (deserializeJson(doc, server.arg("plain"))) return jsonErr(400, "invalid json");
+    String name  = doc["name"]  | "";
+    String proto = doc["proto"] | "RAW";
+    String code  = doc["code"]  | "";
+    uint16_t bits = doc["bits"] | 0;
+    String raw   = doc["raw"]   | "";
+    uint16_t khz = doc["khz"]   | 38;
+    if (!ir::saveCode(name, proto, code, bits, raw, khz))
+        return jsonErr(400, "failed to save code");
+    json(200, "{\"ok\":true}");
+}
+static void hIrSavedSend() {
+    requireAuth(); if (!isAuthed()) return;
+    JsonDocument doc;
+    if (deserializeJson(doc, server.arg("plain"))) return jsonErr(400, "invalid json");
+    String name = doc["name"] | "";
+    if (!name.length() || !ir::sendSavedCode(name))
+        return jsonErr(400, "failed to send saved code");
+    json(200, "{\"ok\":true}");
+}
+static void hIrSavedDelete() {
+    requireAuth(); if (!isAuthed()) return;
+    String name = server.arg("name");
+    if (!name.length() || !ir::deleteSavedCode(name))
+        return jsonErr(404, "not found");
+    json(200, "{\"ok\":true}");
+}
 
 // Binary upload: POST /api/filebin?path=/x  body {"b64":"<base64>"}
 // Buffered whole (small files) - deterministic, no streaming edge cases.
@@ -1840,6 +1893,13 @@ void setupRoutes() {
     server.on("/api/ir/tvbgone/start", HTTP_POST, hIrTbgStart);
     server.on("/api/ir/tvbgone/stop", HTTP_POST, hIrTbgStop);
     server.on("/api/ir/tvbgone/status", HTTP_GET, hIrTbgStatus);
+    server.on("/api/ir/record/start", HTTP_POST, hIrRecStart);
+    server.on("/api/ir/record/stop", HTTP_POST, hIrRecStop);
+    server.on("/api/ir/record/status", HTTP_GET, hIrRecStatus);
+    server.on("/api/ir/saved", HTTP_GET, hIrSavedList);
+    server.on("/api/ir/saved", HTTP_POST, hIrSavedSave);
+    server.on("/api/ir/saved", HTTP_DELETE, hIrSavedDelete);
+    server.on("/api/ir/saved/send", HTTP_POST, hIrSavedSend);
     server.on("/api/settings", HTTP_POST, hSettings);
     server.on("/api/settings", HTTP_GET, hSettingsGet);   // form loads saved values
     server.on("/login.html", HTTP_GET, hLoginHtml);

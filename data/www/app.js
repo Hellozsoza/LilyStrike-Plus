@@ -166,9 +166,16 @@ function toolsView() {
           <pre id="gutter">1</pre>
           <div class="editor-stack">
             <pre id="hl"></pre>
-            <textarea id="code" spellcheck="false"
+            <textarea id="code" spellcheck="false" autocomplete="off"
+              autocorrect="off" autocapitalize="off" wrap="off"
               placeholder="Type DuckyScript here..."></textarea>
           </div>
+        </div>
+        <div class="ed-status">
+          <span id="edPos" class="mono">Ln 1, Col 1</span>
+          <span id="edLines" class="mono">1 line</span>
+          <span id="edDirty" class="ed-dirty" style="display:none">● Modified</span>
+          <span class="ed-hints muted">Tab Indent · Ctrl+S Save · Ctrl+Enter Run · Ctrl+/ Comment · Ctrl+D Dup · Alt+↑/↓ Move</span>
         </div>
         <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
           <input id="scriptName" placeholder="filename.ds" style="max-width:200px">
@@ -203,15 +210,213 @@ function toolsView() {
   </div>`;
   const code = CODE();
   code.value = code.value.replace(/\r\n?/g, "\n");
-  code.addEventListener("input", () => { highlight(); syncScroll(); });
-  code.addEventListener("scroll", syncScroll);
-  highlight(); syncScroll();
+  initCodeEditor(code);
+  highlight(); syncScroll(); updateEdStatus();
   loadLayouts();
   refreshScriptFiles();
 }
 
 /* -------- IDE editor -------- */
 const CODE = () => $("#code");
+let edDirty = false;
+function setEdDirty(v){
+  edDirty = !!v;
+  const el = $("#edDirty");
+  if(el) el.style.display = edDirty ? "" : "none";
+}
+function updateEdStatus(){
+  const c = CODE(); if(!c) return;
+  const pos = c.selectionStart || 0;
+  const before = c.value.slice(0, pos);
+  const ln = before.split("\n").length;
+  const col = pos - before.lastIndexOf("\n");
+  const total = c.value.split("\n").length;
+  const selLen = Math.abs((c.selectionEnd||0) - pos);
+  const pEl = $("#edPos"), lEl = $("#edLines");
+  if(pEl) pEl.textContent = `Ln ${ln}, Col ${col}` + (selLen ? ` (${selLen} sel)` : "");
+  if(lEl) lEl.textContent = `${total} ${total===1?"line":"lines"}`;
+}
+// Undo-safe text replacement for textarea (preserves browser Ctrl+Z / Ctrl+Y stack)
+function edReplace(c, start, end, text, newSelStart, newSelEnd){
+  c.focus();
+  c.setSelectionRange(start, end);
+  let ok = false;
+  try { ok = document.execCommand("insertText", false, text); } catch(e) { ok = false; }
+  if(!ok) c.setRangeText(text, start, end, "end");
+  if(typeof newSelStart === "number")
+    c.setSelectionRange(newSelStart, typeof newSelEnd === "number" ? newSelEnd : newSelStart);
+  highlight(); syncScroll(); updateEdStatus(); setEdDirty(true);
+}
+function initCodeEditor(c){
+  const IND = "  ";
+  const PAIRS = { '"':'"', "'":"'", "(":")", "[":"]" };
+  const CLOSERS = new Set(Object.values(PAIRS));
+  c.addEventListener("input", () => { highlight(); syncScroll(); updateEdStatus(); setEdDirty(true); });
+  c.addEventListener("scroll", syncScroll);
+  c.addEventListener("click", updateEdStatus);
+  c.addEventListener("keyup", updateEdStatus);
+  c.addEventListener("select", updateEdStatus);
+  c.addEventListener("keydown", (e) => {
+    const mod = e.ctrlKey || e.metaKey;
+    const val = c.value;
+    const s = c.selectionStart, en = c.selectionEnd;
+
+    // Ctrl/Cmd+S -> Save
+    if(mod && !e.shiftKey && e.key.toLowerCase() === "s"){
+      e.preventDefault(); saveScript(); return;
+    }
+    // Ctrl/Cmd+Enter -> Run
+    if(mod && e.key === "Enter"){
+      e.preventDefault(); runScript(); return;
+    }
+    // Ctrl/Cmd+/ -> Toggle REM comment on current or selected lines
+    if(mod && e.key === "/"){
+      e.preventDefault();
+      const lStart = val.lastIndexOf("\n", s - 1) + 1;
+      const lEndIdx = val.indexOf("\n", en);
+      const lEnd = lEndIdx === -1 ? val.length : lEndIdx;
+      const block = val.slice(lStart, lEnd);
+      const lines = block.split("\n");
+      const allCommented = lines.every(l => /^\s*(REM\s|#)/i.test(l) || !l.trim());
+      const next = lines.map(l => {
+        if(!l.trim()) return l;
+        if(allCommented) return l.replace(/^(\s*)(?:REM\s+|#\s?)/i, "$1");
+        return l.replace(/^(\s*)/, "$1REM ");
+      }).join("\n");
+      edReplace(c, lStart, lEnd, next, lStart, lStart + next.length);
+      return;
+    }
+    // Ctrl/Cmd+D -> Duplicate selection or current line
+    if(mod && !e.shiftKey && e.key.toLowerCase() === "d"){
+      e.preventDefault();
+      if(s !== en){
+        const chunk = val.slice(s, en);
+        edReplace(c, en, en, chunk, en, en + chunk.length);
+      } else {
+        const lStart = val.lastIndexOf("\n", s - 1) + 1;
+        const lEndIdx = val.indexOf("\n", s);
+        const lEnd = lEndIdx === -1 ? val.length : lEndIdx;
+        const line = val.slice(lStart, lEnd);
+        edReplace(c, lEnd, lEnd, "\n" + line, s + line.length + 1, s + line.length + 1);
+      }
+      return;
+    }
+    // Alt+Up / Alt+Down -> Move current or selected lines up/down
+    if(e.altKey && !mod && (e.key === "ArrowUp" || e.key === "ArrowDown")){
+      e.preventDefault();
+      const lStart = val.lastIndexOf("\n", s - 1) + 1;
+      const lEndIdx = val.indexOf("\n", en);
+      const lEnd = lEndIdx === -1 ? val.length : lEndIdx;
+      const block = val.slice(lStart, lEnd);
+      if(e.key === "ArrowUp"){
+        if(lStart === 0) return;
+        const prevEnd = lStart - 1;
+        const prevStart = val.lastIndexOf("\n", prevEnd - 1) + 1;
+        const prevLine = val.slice(prevStart, prevEnd);
+        const delta = prevLine.length + 1;
+        edReplace(c, prevStart, lEnd, block + "\n" + prevLine, s - delta, en - delta);
+      } else {
+        if(lEnd >= val.length) return;
+        const nextStart = lEnd + 1;
+        const nextEndIdx = val.indexOf("\n", nextStart);
+        const nextEnd = nextEndIdx === -1 ? val.length : nextEndIdx;
+        const nextLine = val.slice(nextStart, nextEnd);
+        const delta = nextLine.length + 1;
+        edReplace(c, lStart, nextEnd, nextLine + "\n" + block, s + delta, en + delta);
+      }
+      return;
+    }
+    // Tab / Shift+Tab -> Indent / Outdent
+    if(e.key === "Tab"){
+      e.preventDefault();
+      if(s === en && !e.shiftKey){
+        edReplace(c, s, en, IND, s + IND.length);
+      } else {
+        const lStart = val.lastIndexOf("\n", s - 1) + 1;
+        const lEndIdx = val.indexOf("\n", en);
+        const lEnd = lEndIdx === -1 ? val.length : lEndIdx;
+        const lines = val.slice(lStart, lEnd).split("\n");
+        let firstDelta = 0, totalDelta = 0;
+        const nextLines = lines.map((l, idx) => {
+          if(e.shiftKey){
+            const m = l.match(/^(  |\t| )/);
+            const d = m ? m[0].length : 0;
+            if(idx === 0) firstDelta = -d;
+            totalDelta -= d;
+            return l.slice(d);
+          } else {
+            if(idx === 0) firstDelta = IND.length;
+            totalDelta += IND.length;
+            return IND + l;
+          }
+        });
+        const next = nextLines.join("\n");
+        const ns = Math.max(lStart, s + firstDelta);
+        const ne = Math.max(ns, en + totalDelta);
+        edReplace(c, lStart, lEnd, next, ns, ne);
+      }
+      return;
+    }
+    // Enter -> Auto-indent (extra indent after IF/ELSE blocks)
+    if(e.key === "Enter" && !mod){
+      e.preventDefault();
+      const lStart = val.lastIndexOf("\n", s - 1) + 1;
+      const curLine = val.slice(lStart, s);
+      const baseInd = (curLine.match(/^\s*/) || [""])[0];
+      const extra = /^\s*(IF|IF_OS|IF_WIFI|IF_SSID|ELSE|ELSE_IF)\b/i.test(curLine) ? IND : "";
+      const ins = "\n" + baseInd + extra;
+      edReplace(c, s, en, ins, s + ins.length);
+      return;
+    }
+    // Smart Home -> jump to first non-whitespace or col 0
+    if(e.key === "Home" && !mod){
+      const lStart = val.lastIndexOf("\n", s - 1) + 1;
+      const lEndIdx = val.indexOf("\n", s);
+      const line = val.slice(lStart, lEndIdx === -1 ? val.length : lEndIdx);
+      const firstNonWs = lStart + (line.match(/^\s*/) || [""])[0].length;
+      const target = (s === firstNonWs) ? lStart : firstNonWs;
+      e.preventDefault();
+      if(e.shiftKey) c.setSelectionRange(Math.min(target, en), Math.max(target, en));
+      else c.setSelectionRange(target, target);
+      updateEdStatus();
+      return;
+    }
+    // Backspace -> delete empty auto-closed pair
+    if(e.key === "Backspace" && !mod && s === en && s > 0){
+      const prev = val[s - 1], next = val[s];
+      if(PAIRS[prev] && PAIRS[prev] === next){
+        e.preventDefault();
+        edReplace(c, s - 1, s + 1, "", s - 1);
+        return;
+      }
+    }
+    // Skip over existing closing delimiter
+    if(!mod && s === en && CLOSERS.has(e.key) && val[s] === e.key && !PAIRS[e.key]){
+      e.preventDefault();
+      c.setSelectionRange(s + 1, s + 1);
+      updateEdStatus();
+      return;
+    }
+    // Auto-close quotes & brackets (or wrap selection)
+    if(!mod && PAIRS[e.key]){
+      const close = PAIRS[e.key];
+      if(s === en && val[s] === close && (e.key === '"' || e.key === "'")){
+        e.preventDefault();
+        c.setSelectionRange(s + 1, s + 1);
+        updateEdStatus();
+        return;
+      }
+      e.preventDefault();
+      if(s !== en){
+        const wrapped = e.key + val.slice(s, en) + close;
+        edReplace(c, s, en, wrapped, s + 1, en + 1);
+      } else {
+        edReplace(c, s, en, e.key + close, s + 1);
+      }
+      return;
+    }
+  });
+}
 // NOTE ordering: longer words first so ELSE_IF is not eaten by ELSE and
 // STRINGLN not by STRING. All anchors allow leading indent (tabs/spaces).
 // Auto-derived from ducky.cpp command set (longest-first alternation).
@@ -224,10 +429,16 @@ const CUSTOM_W = /\b(MOUSE_MOVE_SMOOTH|BRUTEFORCE_LOGIN|BRUTEFORCE_PIN|SELF_DEST
 const CMD_W = /\b(DEFAULT_DELAY|DEFAULTDELAY|RELEASE_KEY|RIGHTARROW|LEFTARROW|DOWNARROW|BACKSPACE|PAGEDOWN|CAPSLOCK|STRINGLN|HOLD_KEY|UPARROW|WINDOWS|CONTROL|COMMAND|INSERT|DELETE|PAGEUP|ESCAPE|REPEAT|SHIFT|SPACE|DELAY|ENTER|ALTGR|CTRL|HOME|APP|GUI|ALT|TAB|F\d{1,2})\b/gi;
 
 function hlArgs(rest) {
-  return rest
-    .replace(FLOW_W, '<span class="tok-flow">$1</span>')
-    .replace(CUSTOM_W, '<span class="tok-custom">$1</span>')
-    .replace(CMD_W, '<span class="tok-cmd">$1</span>');
+  // Highlight quoted strings first, then keywords & numbers outside quotes
+  const parts = rest.split(/(&quot;(?:(?!&quot;).)*&quot;|'[^']*')/g);
+  return parts.map((p, i) => {
+    if (i % 2 === 1) return `<span class="tok-str">${p}</span>`;
+    return p
+      .replace(FLOW_W, '<span class="tok-flow">$1</span>')
+      .replace(CUSTOM_W, '<span class="tok-custom">$1</span>')
+      .replace(CMD_W, '<span class="tok-cmd">$1</span>')
+      .replace(/\b(\d+)\b/g, '<span class="tok-num">$1</span>');
+  }).join("");
 }
 function highlight() {
   const lines = CODE().value.split("\n");
@@ -344,7 +555,7 @@ async function loadScript(n){
 function newScript(){
   CODE().value=""; curScript=""; $("#scriptName").value=""; $("#scriptDesc").value="";
   $("#scriptLayout").value="en_US";
-  highlight(); syncScroll(); refreshScriptFiles(); toast("New script");
+  highlight(); syncScroll(); updateEdStatus(); setEdDirty(false); refreshScriptFiles(); toast("New script");
 }
 let _layoutsLoaded=false;
 function loadLayouts(){
@@ -362,7 +573,7 @@ async function saveScript(){
   await jpost("/api/script",{name:n,text:CODE().value});
   // description + layout saved to an encrypted sidecar next to the script
   await jpost("/api/scriptmeta",{name:n,desc:$("#scriptDesc").value,layout:$("#scriptLayout").value});
-  curScript=n; refreshScriptFiles(); toast("Saved "+n);
+  curScript=n; setEdDirty(false); refreshScriptFiles(); toast("Saved "+n);
 }
 async function delScript(){
   const n = curScript || $("#scriptName").value.trim();
@@ -1535,7 +1746,7 @@ SCREEN_OFF`],
 ];
 
 /* ============================== IR REMOTE ============================= */
-let irTimer=null, irBrandsCache=null;
+let irTimer=null, irRecTimer=null, irBrandsCache=null, irLastSeq=0, irCaptured=null;
 function irView(){
   view.innerHTML=`<div class="setgrid">
     <div class="setcard"><h3>${icon("ir")} TV Remote Emulator (GPIO7 IR)</h3>
@@ -1544,6 +1755,32 @@ function irView(){
       <div id="irProtoHint" class="muted" style="font-size:12px;margin-bottom:8px"></div>
       <div class="ir-pad" id="irPad"></div>
       <div class="ir-num" id="irNum"></div>
+    </div>
+    <div class="setcard"><h3>${icon("ir")} Record Remote Code</h3>
+      <p class="desc">Capture IR signals from any physical remote to save &amp; replay later. (T-Dongle S3 Plus has onboard IR TX on GPIO7; plug a 38 kHz IR receiver like VS1838B/TSOP38238 into Qwiic RX GPIO44 or TX GPIO43 for live capture.)</p>
+      <label>IR Receiver Pin
+        <select id="irRecPin">
+          <option value="44">Qwiic RX (GPIO44)</option>
+          <option value="43">Qwiic TX (GPIO43)</option>
+        </select>
+      </label>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+        <button class="primary" id="irRecStartBtn" onclick="irRecStart()">Start Recording</button>
+        <button class="danger" id="irRecStopBtn" onclick="irRecStop()">Stop</button>
+      </div>
+      <div id="irRecStat" class="muted" style="font-size:12px;margin-bottom:8px">Idle</div>
+      <div id="irCapBox" style="display:none;background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:10px;margin-bottom:10px">
+        <div id="irCapInfo" class="mono" style="font-size:12px;margin-bottom:8px"></div>
+        <label>Save as Button Name<input id="irSaveName" placeholder="e.g. AC Power, Soundbar Mute"></label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="small" onclick="irTestCaptured()">Test Send</button>
+          <button class="small primary" onclick="irSaveCaptured()">Save Button</button>
+        </div>
+      </div>
+    </div>
+    <div class="setcard"><h3>${icon("bolt")} Saved Remote Buttons</h3>
+      <p class="desc">Click any saved button to transmit it immediately over the GPIO7 IR LED.</p>
+      <div id="irSavedList" class="ir-saved-grid"></div>
     </div>
     <div class="setcard"><h3>${icon("bolt")} TV-B-Gone (Universal Power Off)</h3>
       <p class="desc">Sweeps 24 major TV power-off codes (Samsung, LG, Sony, Panasonic, Philips, TCL, Hisense, Toshiba, Vizio, Sharp, JVC, and more).</p>
@@ -1555,7 +1792,7 @@ function irView(){
       <div id="tvbgStat" class="muted" style="font-size:12px">Idle</div>
     </div>
     <div class="setcard"><h3>${icon("ir")} Custom IR Code</h3>
-      <p class="desc">Transmit any protocol + hex value directly over the IR LED.</p>
+      <p class="desc">Transmit or save any protocol + hex value directly over the IR LED.</p>
       <label>Protocol<select id="irProto">
         <option>NEC</option><option>SAMSUNG</option><option>SONY</option>
         <option>LG</option><option>RC5</option><option>RC6</option>
@@ -1566,7 +1803,10 @@ function irView(){
         <label>Bits (0 = default)<input id="irBits" type="number" min="0" max="64" value="32"></label>
         <label>Repeat<input id="irRep" type="number" min="0" max="10" value="0"></label>
       </div>
-      <button class="small primary" onclick="irSendCustom()">Send IR Code</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="small primary" onclick="irSendCustom()">Send IR Code</button>
+        <button class="small" onclick="irSaveCustom()">Save as Button</button>
+      </div>
     </div>
     <div class="setcard"><h3>${icon("ir")} Raw IR Timings</h3>
       <p class="desc">Send raw mark/space durations in microseconds (comma or space separated).</p>
@@ -1576,33 +1816,144 @@ function irView(){
     </div>
   </div>`;
   irLoadBrands();
+  irLoadSaved();
   irPollTvbg();
+  irPollRec();
   irTimer=setInterval(irPollTvbg, 1000);
+  irRecTimer=setInterval(irPollRec, 500);
 }
 async function irLoadBrands(){
   try{
     if(!irBrandsCache){ const r=await api("/api/ir/brands"); irBrandsCache=r.brands||[]; }
     const sel=$("#irBrand"); if(!sel)return;
-    sel.innerHTML=irBrandsCache.map(b=>`<option value="${esc(b.id)}">${esc(b.name)}</option>`).join("");
+    sel.innerHTML=irBrandsCache.map(b=>`<option value="${esc(b.id)}">${esc(b.label||b.name||b.id)}</option>`).join("");
     irRenderPad();
   }catch(e){ toast("Failed to load IR brands","err"); }
 }
 function irRenderPad(){
   const sel=$("#irBrand"); if(!sel||!irBrandsCache)return;
   const b=irBrandsCache.find(x=>x.id===sel.value)||irBrandsCache[0]; if(!b)return;
-  const hint=$("#irProtoHint"); if(hint) hint.textContent="Protocol: "+b.protocol;
+  const hint=$("#irProtoHint"); if(hint) hint.textContent=b.label||b.name||b.id;
   const has=k=>(b.buttons||[]).includes(k);
   const btn=(k,lbl,cls="")=>has(k)?`<button class="${cls}" onclick="irPress('${esc(b.id)}','${esc(k)}')">${lbl}</button>`:`<span></span>`;
   $("#irPad").innerHTML=[
     btn("power","POWER","ir-pwr"), btn("source","INPUT"), btn("mute","MUTE"),
     btn("vol_up","VOL +"), btn("up","▲"), btn("ch_up","CH +"),
     btn("left","◀"), btn("ok","OK","ir-ok"), btn("right","▶"),
-    btn("vol_down","VOL −"), btn("down","▼"), btn("ch_down","CH −"),
+    btn("vol_dn","VOL −"), btn("down","▼"), btn("ch_dn","CH −"),
     btn("menu","MENU"), btn("home","HOME"), btn("back","BACK"),
     btn("info","INFO"), btn("exit","EXIT"), "<span></span>"
   ].join("");
   const nums=["1","2","3","4","5","6","7","8","9","0"];
   $("#irNum").innerHTML=nums.filter(has).map(n=>`<button onclick="irPress('${esc(b.id)}','${n}')">${n}</button>`).join("");
+}
+async function irRecStart(){
+  try{
+    const pin=+($("#irRecPin")?.value||44);
+    const s=await jpost("/api/ir/record/start",{pin});
+    irLastSeq=s.seq||0;
+    irUpdateRecUI(s);
+    toast(`Listening for IR on GPIO${pin}`);
+  }catch(e){ toast("Failed to start IR recording","err"); }
+}
+async function irRecStop(){
+  try{
+    const s=await jpost("/api/ir/record/stop",{});
+    irUpdateRecUI(s);
+    toast("IR recording stopped");
+  }catch(e){ toast("Failed to stop IR recording","err"); }
+}
+async function irPollRec(){
+  if(!$("#irRecStat")) return;
+  try{
+    const s=await api("/api/ir/record/status");
+    irUpdateRecUI(s);
+  }catch(e){}
+}
+function irUpdateRecUI(s){
+  const stat=$("#irRecStat"), box=$("#irCapBox"), info=$("#irCapInfo");
+  if(!stat) return;
+  stat.textContent=s.recording?`Recording on GPIO${s.pin} — point your remote at the receiver and press a button...`:"Idle";
+  stat.style.color=s.recording?"var(--accent)":"";
+  if(s.hasCapture){
+    if(s.seq && s.seq!==irLastSeq){
+      irLastSeq=s.seq;
+      toast(`Captured ${s.proto} ${s.code}`);
+    }
+    irCaptured=s;
+    if(box) box.style.display="";
+    if(info) info.textContent=`Captured: ${s.proto} | ${s.code} (${s.bits} bits, ${s.rawCount||0} raw pulses)`;
+  }
+}
+async function irTestCaptured(){
+  if(!irCaptured) return;
+  const p=(irCaptured.proto||"").toUpperCase();
+  if(p && p!=="UNKNOWN" && p!=="RAW" && irCaptured.code){
+    const r=await jpost("/api/ir/send",{protocol:p, code:irCaptured.code, bits:irCaptured.bits||0, repeat:0});
+    if(r.ok) return toast("Replayed captured "+p);
+  }
+  if(irCaptured.raw){
+    const raw=irCaptured.raw.split(",").map(x=>parseInt(x,10)).filter(n=>n>0);
+    const r=await jpost("/api/ir/raw",{khz:irCaptured.khz||38, raw});
+    return r.ok ? toast("Replayed raw IR") : toast("Replay failed","err");
+  }
+}
+async function irSaveCaptured(){
+  if(!irCaptured) return toast("Record a signal first","err");
+  const name=($("#irSaveName")?.value||"").trim();
+  if(!name) return toast("Enter a button name","err");
+  try{
+    const r=await jpost("/api/ir/saved",{
+      name, proto:irCaptured.proto||"RAW", code:irCaptured.code||"",
+      bits:irCaptured.bits||0, raw:irCaptured.raw||"", khz:irCaptured.khz||38
+    });
+    if(r.ok){ toast("Saved button: "+name); $("#irSaveName").value=""; irLoadSaved(); }
+    else toast(r.error||"Save failed","err");
+  }catch(e){ toast("Save failed","err"); }
+}
+async function irSaveCustom(){
+  const name=prompt("Button name to save:");
+  if(!name||!name.trim()) return;
+  try{
+    const r=await jpost("/api/ir/saved",{
+      name:name.trim(), proto:$("#irProto").value, code:$("#irCode").value.trim(),
+      bits:+$("#irBits").value||0, raw:"", khz:38
+    });
+    if(r.ok){ toast("Saved button: "+name.trim()); irLoadSaved(); }
+    else toast(r.error||"Save failed","err");
+  }catch(e){ toast("Save failed","err"); }
+}
+async function irLoadSaved(){
+  const list=$("#irSavedList"); if(!list) return;
+  try{
+    const arr=await api("/api/ir/saved");
+    if(!arr||!arr.length){
+      list.innerHTML=`<p class="muted" style="font-size:12.5px;margin:0">No saved IR buttons yet. Record one from a remote or save a custom code.</p>`;
+      return;
+    }
+    list.innerHTML=arr.map(c=>`
+      <div class="ir-saved-item">
+        <button class="small" style="flex:1;text-align:left" onclick="irSendSaved('${esc(c.name)}')">
+          <strong>${esc(c.name)}</strong>
+          <small class="muted" style="display:block;font-weight:400">${esc(c.proto||"RAW")} ${esc(c.code||"")}</small>
+        </button>
+        <button class="small danger" title="Delete" onclick="irDelSaved('${esc(c.name)}')">&#10005;</button>
+      </div>`).join("");
+  }catch(e){}
+}
+async function irSendSaved(name){
+  try{
+    const r=await jpost("/api/ir/saved/send",{name});
+    r.ok ? toast("Sent: "+name) : toast(r.error||"Send failed","err");
+  }catch(e){ toast("Send failed","err"); }
+}
+async function irDelSaved(name){
+  if(!(await confirmModal("Delete saved button "+name+"?"))) return;
+  try{
+    await api("/api/ir/saved?name="+encodeURIComponent(name),{method:"DELETE"});
+    toast("Deleted "+name);
+    irLoadSaved();
+  }catch(e){ toast("Delete failed","err"); }
 }
 async function irPress(brand, button){
   try{
@@ -1641,9 +1992,10 @@ async function irPollTvbg(){
   const stat=$("#tvbgStat"), bar=$("#tvbgBar"); if(!stat||!bar)return;
   try{
     const s=await api("/api/ir/tvbgone/status");
-    const pct=s.total?Math.round(100*s.sent/s.total):0;
-    bar.style.width=(s.running?pct:(s.sent===s.total&&s.total?100:0))+"%";
-    stat.textContent=s.running?`Transmitting code ${s.sent} / ${s.total}...`:(s.sent?`Finished (${s.sent} / ${s.total} codes sent)`:"Idle");
+    const sent=s.progress??s.sent??0;
+    const pct=s.total?Math.round(100*sent/s.total):0;
+    bar.style.width=(s.running?pct:(sent===s.total&&s.total?100:0))+"%";
+    stat.textContent=s.running?`Transmitting code ${sent} / ${s.total}...`:(sent?`Finished (${sent} / ${s.total} codes sent)`:"Idle");
   }catch(e){}
 }
 
@@ -1803,7 +2155,7 @@ function buildNav(){
     + `<a href="#" id="logout" style="color:var(--err)">${icon("logout")} Logout</a>`;
 }
 function route(){
-  clearInterval(statusTimer); clearInterval(evilTimer); clearInterval(ctrlTimer); clearInterval(irTimer);
+  clearInterval(statusTimer); clearInterval(evilTimer); clearInterval(ctrlTimer); clearInterval(irTimer); clearInterval(irRecTimer);
   const h=(location.hash||"#tools").slice(1);
   document.querySelectorAll("#nav a").forEach(a=>a.classList.toggle("active",a.dataset.h===h));
   if(h==="files")filesView();

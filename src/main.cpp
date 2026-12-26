@@ -38,6 +38,7 @@
 
 static bool s_lastUsb = false;
 static TaskHandle_t s_chainTask = nullptr;
+static volatile bool s_apClientJoined = false;
 
 // Runs every autostart script in order inside one dedicated task so delays
 // inside scripts never block the web UI. If autoDetectOS is enabled the
@@ -159,6 +160,10 @@ void setup() {
         p.putULong("count", 0);
         p.end();
     }
+    // Light LED teal for 1.5 s (handled non-blocking in loop()) on new hotspot client
+    WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t) {
+        s_apClientJoined = true;
+    }, ARDUINO_EVENT_WIFI_AP_STACONNECTED);
     web::begin();
     if (g_state.safeMode) logLine("safe mode: fix settings, reboot to restore your config");
     power::apply();                     // CPU clock + TX power
@@ -182,6 +187,21 @@ void loop() {
     if (g_state.thumbMode) { delay(100); return; }   // stealth: MSC only
     web::handle();
     evilap::handle();
+    ir::handle();
+    // Hotspot client connect indicator: 1.5 s solid teal LED (non-blocking)
+    static uint32_t s_apTealUntil = 0;
+    if (s_apClientJoined) {
+        s_apClientJoined = false;
+        const RGB apTeal = {0x00, 0xD0, 0xB0};
+        hw::ledSet(apTeal);
+        s_apTealUntil = millis() + 1500;
+        logLine("wifi: new hotspot client connected");
+    }
+    if (s_apTealUntil && (int32_t)(millis() - s_apTealUntil) >= 0) {
+        s_apTealUntil = 0;
+        if (cfg.ledOnBoot) { RGB p = {0x80, 0x00, 0xC0}; hw::ledSet(p); }
+        else hw::ledOff();
+    }
     // EvilAP kill switch: hold BOOT ~1.5s while the portal is running.
     static uint32_t evilBtnAt = 0;
     if (evilap::running() && digitalRead(PIN_BTN_BOOT) == LOW) {
