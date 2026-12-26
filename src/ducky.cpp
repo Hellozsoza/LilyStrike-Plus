@@ -36,6 +36,8 @@
 #include "config.h"
 #include "crypt.h"
 #include "hw.h"
+#include "ir.h"
+#include "media.h"
 #include "detect_os.h"
 #include "spoof.h"
 #include "sys.h"
@@ -291,13 +293,15 @@ static String evalExpr(const String& exprIn, bool& result) {
     int opIdx=-1, opLen=0;
     for (int k=0;k+1<(int)e.length();k++) {
         if (e[k]=='!'&&e[k+1]=='=') { opIdx=k; opLen=2; break; }
+        if (e[k]=='='&&e[k+1]=='=') { opIdx=k; opLen=2; break; }
         if (e[k]=='='&&e[k+1]!='=') { opIdx=k; opLen=1; break; }
     }
     String left=e, right="", op="==";
     if (opIdx>=0) {
-        left=e.substring(0,opIdx); right=e.substring(opIdx+opLen); op=(opLen==2?"!=":"==");
+        left=e.substring(0,opIdx); right=e.substring(opIdx+opLen); op=(e[opIdx]=='!'?"!=":"==");
         left.trim(); right.trim();
-        if (right.startsWith("\"") && right.endsWith("\"") && right.length()>=2)
+        if (right.length()>=2 && ((right[0]=='"' && right[right.length()-1]=='"') ||
+                                  (right[0]=='\'' && right[right.length()-1]=='\'')))
             right=right.substring(1,right.length()-1);
     }
     String lv = evalValueCmd(left);
@@ -310,18 +314,84 @@ static String evalExpr(const String& exprIn, bool& result) {
     return "";
 }
 
+// Split a command argument string into tokens, recognizing both "..." and '...'
+// quoted strings so strings with spaces count as a single argument and are
+// passed through as-is (with outer quotes stripped and \" / \' / \\ unescaped).
+static std::vector<String> parseArgs(const String& s) {
+    std::vector<String> out;
+    int n = (int)s.length();
+    int i = 0;
+    while (i < n) {
+        while (i < n && (s[i] == ' ' || s[i] == '\t')) i++;
+        if (i >= n) break;
+        String tok;
+        char q = 0;
+        if (s[i] == '"' || s[i] == '\'') {
+            q = s[i++];
+            while (i < n) {
+                if (s[i] == '\\' && i + 1 < n && (s[i + 1] == q || s[i + 1] == '\\')) {
+                    tok += s[i + 1];
+                    i += 2;
+                } else if (s[i] == q) {
+                    i++;
+                    break;
+                } else {
+                    tok += s[i++];
+                }
+            }
+        } else {
+            while (i < n && s[i] != ' ' && s[i] != '\t') {
+                if ((s[i] == '"' || s[i] == '\'') && tok.length() == 0) {
+                    break;
+                }
+                tok += s[i++];
+            }
+        }
+        out.push_back(tok);
+    }
+    return out;
+}
+
+// Strip a single matching pair of outer "..." or '...' quotes if present.
+static String unquoteArg(String s) {
+    s.trim();
+    if (s.length() >= 2) {
+        char first = s[0], last = s[s.length() - 1];
+        if ((first == '"' && last == '"') || (first == '\'' && last == '\'')) {
+            String inner = s.substring(1, s.length() - 1);
+            String out;
+            out.reserve(inner.length());
+            for (int i = 0; i < (int)inner.length(); i++) {
+                if (inner[i] == '\\' && i + 1 < (int)inner.length() &&
+                    (inner[i + 1] == first || inner[i + 1] == '\\')) {
+                    out += inner[++i];
+                } else {
+                    out += inner[i];
+                }
+            }
+            return out;
+        }
+    }
+    return s;
+}
+
+static uint16_t rgbTo565(const RGB& c) {
+    return ((uint16_t)(c.r & 0xF8) << 8) | ((uint16_t)(c.g & 0xFC) << 3) | (c.b >> 3);
+}
+
 // Evaluate an IF_* condition at runtime.
 static bool evalCondition(Cond type, const String& arg) {
     switch (type) {
         case Cond::OS: {
             HostOS cur = detectos::lastResult();
-            return detectos::matches(cur, arg);
+            return detectos::matches(cur, unquoteArg(arg));
         }
         case Cond::SSID: {
+            String target = unquoteArg(arg);
             int n = WiFi.scanNetworks();
             bool found = false;
             for (int i = 0; i < n && !found; i++)
-                if (WiFi.SSID(i) == arg) found = true;
+                if (WiFi.SSID(i) == target) found = true;
             WiFi.scanDelete();
             return found;
         }
@@ -523,19 +593,106 @@ RunResult run(const String& scriptText, const String& name) {
         else if (cmd.equalsIgnoreCase("SCREEN_ON"))     { hw::screenOn(); }
         else if (cmd.equalsIgnoreCase("SCREEN_OFF"))    { hw::screenOff(); }
         else if (cmd.equalsIgnoreCase("SCREEN_CLR"))    { hw::screenClear(); }
-        else if (cmd.equalsIgnoreCase("SCREEN_TEXT"))   {
-            // SCREEN_TEXT Hello [#FF0000 [#000000]] - colors optional
-            String txt = args, fg = "#00FF00";
-            int hash = args.indexOf('#');
-            if (hash >= 0) {
-                txt = args.substring(0, hash);
-                fg = args.substring(hash);
+        else if (cmd.equalsIgnoreCase("SCREEN_ROTATE")) {
+            // SCREEN_ROTATE <0|1|2|3|90|180|270|FLIP>
+            auto av = parseArgs(args);
+            if (av.empty()) {
+                hw::flipScreen();
+            } else {
+                String v = av[0]; v.toUpperCase();
+                if      (v == "FLIP") hw::flipScreen();
+                else if (v == "0")    hw::setRotation(0);
+                else if (v == "1" || v == "90")  hw::setRotation(1);
+                else if (v == "2" || v == "180") hw::setRotation(2);
+                else if (v == "3" || v == "270") hw::setRotation(3);
+                else res.error += "SCREEN_ROTATE: use 0|1|2|3|FLIP ";
             }
-            // Value commands work here too: SCREEN_TEXT IP: GET_IP #00FF00
+        }
+        else if (cmd.equalsIgnoreCase("SCREEN_IMG"))    {
+            // SCREEN_IMG <path> - show PNG, JPG, or GIF on built-in screen
+            auto av = parseArgs(args);
+            String path = av.empty() ? unquoteArg(args) : av[0];
+            path = substValues(path);
+            if (!path.length()) {
+                res.error += "SCREEN_IMG: needs path ";
+            } else if (!media::showFile(path)) {
+                res.error += "SCREEN_IMG: " + media::lastError() + " ";
+            }
+        }
+        else if (cmd.equalsIgnoreCase("IR_TV"))         {
+            // IR_TV <brand> <button> (e.g. IR_TV samsung power)
+            auto av = parseArgs(args);
+            if (av.size() < 2) {
+                res.error += "IR_TV: needs <brand> <button> ";
+            } else if (!ir::sendTvButton(av[0], av[1])) {
+                res.error += "IR_TV: unknown brand/button '" + av[0] + " " + av[1] + "' ";
+            }
+        }
+        else if (cmd.equalsIgnoreCase("IR_SEND"))       {
+            // IR_SEND <protocol> <hex_code> [bits] [repeats]
+            auto av = parseArgs(args);
+            if (av.size() < 2) {
+                res.error += "IR_SEND: needs <protocol> <hex_code> [bits] [repeats] ";
+            } else {
+                uint64_t code = strtoull(av[1].c_str(), nullptr, 16);
+                uint16_t bits = av.size() >= 3 ? (uint16_t)av[2].toInt() : 0;
+                uint16_t reps = av.size() >= 4 ? (uint16_t)av[3].toInt() : 0;
+                if (!ir::sendProtocol(av[0], code, bits, reps)) {
+                    res.error += "IR_SEND: unknown protocol '" + av[0] + "' ";
+                }
+            }
+        }
+        else if (cmd.equalsIgnoreCase("IR_RAW"))        {
+            // IR_RAW <khz> <t1,t2,t3,...>
+            auto av = parseArgs(args);
+            if (av.size() < 2) {
+                res.error += "IR_RAW: needs <khz> <csv_timings> ";
+            } else {
+                uint16_t khz = (uint16_t)constrain(av[0].toInt(), 20, 80);
+                std::vector<uint16_t> raw;
+                String csv = av[1];
+                for (size_t k = 2; k < av.size(); k++) csv += "," + av[k];
+                int p = 0;
+                while (p < (int)csv.length()) {
+                    int c = csv.indexOf(',', p);
+                    String tok = (c < 0) ? csv.substring(p) : csv.substring(p, c);
+                    tok.trim();
+                    if (tok.length()) raw.push_back((uint16_t)constrain(tok.toInt(), 1, 65000));
+                    if (c < 0) break;
+                    p = c + 1;
+                }
+                if (raw.empty() || !ir::sendRaw(raw.data(), (uint16_t)raw.size(), khz)) {
+                    res.error += "IR_RAW: invalid timings ";
+                }
+            }
+        }
+        else if (cmd.equalsIgnoreCase("IR_TVBGONE"))    {
+            ir::startTvBGone();
+            while (ir::tvBGoneRunning() && !g_stopRequested) delay(50);
+            if (g_stopRequested) ir::stopTvBGone();
+        }
+        else if (cmd.equalsIgnoreCase("SCREEN_TEXT"))   {
+            // SCREEN_TEXT "Hello World" [#FF0000 [#000000]] - supports quoted strings
+            auto av = parseArgs(args);
+            String txt, fg = "#00FF00", bg = "#000000";
+            if (!av.empty() && (args.startsWith("\"") || args.startsWith("'"))) {
+                txt = av[0];
+                if (av.size() >= 2 && av[1].startsWith("#")) fg = av[1];
+                if (av.size() >= 3 && av[2].startsWith("#")) bg = av[2];
+            } else {
+                txt = args;
+                int hash = args.indexOf('#');
+                if (hash >= 0) {
+                    txt = args.substring(0, hash);
+                    auto cols = parseArgs(args.substring(hash));
+                    if (!cols.empty()) fg = cols[0];
+                    if (cols.size() >= 2) bg = cols[1];
+                }
+                txt.trim();
+            }
             txt = substValues(txt);
-            txt.trim();
             hw::screenOn();
-            hw::screenText(txt);
+            hw::screenText(txt, rgbTo565(parseColor(fg)), rgbTo565(parseColor(bg)));
         }
         else if (cmd.equalsIgnoreCase("RANDOM_NUM"))    {
             int lo = 0, hi = 100;
@@ -566,39 +723,26 @@ RunResult run(const String& scriptText, const String& name) {
             }
         }
         else if (cmd.equalsIgnoreCase("DEAUTH"))        {
-            // DEAUTH <ssid> [seconds] - attempt-once attack (plan Step 3b).
-            // Blocks until done; device offline during execution.
-            int sp2 = args.indexOf(' ');
-            String ssid = (sp2>0)?args.substring(0,sp2):args;
-            long secs = (sp2>0)?constrain(args.substring(sp2+1).toInt(),5,300):30;
-            ssid.trim();
+            // DEAUTH <ssid> [seconds] - supports quoted SSIDs with spaces
+            auto av = parseArgs(args);
+            String ssid = av.empty() ? String("") : av[0];
+            long secs = (av.size() >= 2) ? constrain(av[1].toInt(), 5, 300) : 30;
             logLine("[script:" + name + "] DEAUTH " + ssid + " for " + secs + "s");
             hw::screenOff();
             wifiattack::startDeauth(ssid, (uint32_t)secs);
-            // startDeauth spawns a task; wait for completion so the script
-            // sequence stays ordered
             while (wifiattack::attacking() && !g_stopRequested) delay(200);
             hw::screenOn();
         }
         else if (cmd.equalsIgnoreCase("USB_SPOOF"))     {
             // USB_SPOOF <vid_hex> <pid_hex> [vendor [product]]
-            // Persists the USB identity for the NEXT boot - descriptors are
-            // read once at enumeration (USB.begin is called once per power-on).
-            unsigned vid=0, pid=0;
-            int sp2 = args.indexOf(' ');
-            String a1 = (sp2>0)?args.substring(0,sp2):args;
-            String rest = (sp2>0)?args.substring(sp2+1):String("");
-            vid = strtoul(a1.c_str(), nullptr, 16);
-            int sp3 = rest.indexOf(' ');
-            pid = strtoul((sp3>0?rest.substring(0,sp3):rest).c_str(), nullptr, 16);
-            if (sp3>0) rest = rest.substring(sp3+1);
+            auto av = parseArgs(args);
+            unsigned vid = av.size() >= 1 ? strtoul(av[0].c_str(), nullptr, 16) : 0;
+            unsigned pid = av.size() >= 2 ? strtoul(av[1].c_str(), nullptr, 16) : 0;
             if (!vid || !pid) {
                 res.error += "USB_SPOOF: need hex VID PID (e.g. 1234 5678) ";
             } else {
-                int sp4 = rest.indexOf(' ');
-                String vendor = (sp4>0)?rest.substring(0,sp4):rest;
-                String product = (sp4>0)?rest.substring(sp4+1):String("");
-                vendor.trim(); product.trim();
+                String vendor  = av.size() >= 3 ? av[2] : String("");
+                String product = av.size() >= 4 ? av[3] : String("");
                 spoof::set((uint16_t)vid, (uint16_t)pid, vendor, product, "");
                 spoof::save();
                 logLine("[script:" + name + "] USB_SPOOF " +
@@ -612,12 +756,10 @@ RunResult run(const String& scriptText, const String& name) {
             ESP.restart();
         }
         else if (cmd.equalsIgnoreCase("SSID_SPAM"))     {
-            // SSID_SPAM <seconds> [name1,name2,...] - beacon flood; blocks;
-            // device offline during execution. No names -> 16 random ones.
-            int sp2 = args.indexOf(' ');
-            long secs = (sp2>0)?constrain(args.substring(0,sp2).toInt(),5,300):30;
-            String names = (sp2>0)?args.substring(sp2+1):String("");
-            names.trim();
+            // SSID_SPAM <seconds> [name1,name2,...]
+            auto av = parseArgs(args);
+            long secs = av.size() >= 1 ? constrain(av[0].toInt(), 5, 300) : 30;
+            String names = av.size() >= 2 ? av[1] : String("");
             logLine("[script:" + name + "] SSID_SPAM " + String(secs) + "s");
             hw::screenOff();
             wifiattack::ssidSpam(names, (uint32_t)secs);
@@ -745,11 +887,17 @@ RunResult run(const String& scriptText, const String& name) {
             } else res.error += "ON_ERROR: CONTINUE|STOP|JUMP label ";
         }
         else if (cmd.equalsIgnoreCase("VAR"))           {
-            // VAR name value... - value may contain value-commands ($ vars too)
-            int sp2 = args.indexOf(' ');
-            if (sp2 < 0) { res.error += "VAR: needs name + value "; }
+            // VAR name value... - supports quoted strings with spaces
+            auto av = parseArgs(args);
+            if (av.size() < 2) { res.error += "VAR: needs name + value "; }
             else {
-                String nm = args.substring(0, sp2), val = args.substring(sp2+1);
+                String nm = av[0];
+                String val;
+                if (av.size() == 2) val = av[1];
+                else {
+                    int sp2 = args.indexOf(' ');
+                    val = unquoteArg(args.substring(sp2 + 1));
+                }
                 setVar(nm, substValues(val));
                 logLine("[script:" + name + "] $" + nm + " = " + getVar(nm));
             }
@@ -781,11 +929,10 @@ RunResult run(const String& scriptText, const String& name) {
             }
         }
         else if (cmd.equalsIgnoreCase("CONNECT_AP"))    {
-            // CONNECT_AP ssid [password]
-            int sp2 = args.indexOf(' ');
-            String ssid = (sp2>0)?args.substring(0,sp2):args;
-            String pass = (sp2>0)?args.substring(sp2+1):String("");
-            ssid.trim(); pass.trim();
+            // CONNECT_AP ssid [password] - supports quoted SSIDs/passwords with spaces
+            auto av = parseArgs(args);
+            String ssid = av.size() >= 1 ? av[0] : String("");
+            String pass = av.size() >= 2 ? av[1] : String("");
             WiFi.mode(WIFI_AP_STA);                      // keep our AP alive too
             // AP+STA stability: modem power-save + softAP is a known drop
             // source; disable sleep and let the stack auto-reconnect.
@@ -888,7 +1035,7 @@ RunResult run(const String& scriptText, const String& name) {
         }
         else if (cmd.equalsIgnoreCase("BRUTEFORCE_LOGIN")) {
             // BRUTEFORCE_LOGIN /path/file.txt - lines "user:pass" or "user,pass"
-            String path = args; path.trim();
+            String path = unquoteArg(args);
             File f = SD_MMC.open(path, FILE_READ);
             if (!f) { res.error += "BRUTEFORCE_LOGIN: cannot open " + path + " "; }
             else {

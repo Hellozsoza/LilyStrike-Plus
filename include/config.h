@@ -23,6 +23,7 @@ struct DeviceConfig {
     bool     screenOnBoot;
     bool     ledOnBoot;
     uint8_t  screenBrightness;   // 0..255 PWM backlight
+    uint8_t  screenRotation;     // 0..3 (default 3 = landscape; 1 = flipped 180)
     // Auto-run OS detection when plugged into a computer (Step 2)
     bool     autoDetectOS;       // result cached until device unplugged
     // Interface availability

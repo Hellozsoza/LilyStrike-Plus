@@ -11,11 +11,11 @@ ready for GitHub Pages or zipping as-is (see flasher/serve.py for localhost).
 import hashlib, json, os, shutil, subprocess, sys
 
 ROOT  = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BUILD = os.path.join(ROOT, ".pio", "build", "t-dongle-s3")
+BUILD = os.path.join(ROOT, ".pio", "build", "t-dongle-s3-plus")
 OUT   = os.path.join(ROOT, "flasher")
-CORE_TOOLS = "/home/user/.platformio/packages/framework-arduinoespressif32/tools/partitions"
+CORE_TOOLS = os.path.expanduser("~/.platformio/packages/framework-arduinoespressif32/tools/partitions")
 
-VERSION = "1.0.1"
+VERSION = "1.1.0-plus"
 PARTS = [  # (label, source path, flash offset)
     ("bootloader.bin", os.path.join(BUILD, "bootloader.bin"),                       0x0),
     ("partitions.bin", os.path.join(BUILD, "partitions.bin"),                       0x8000),
@@ -45,7 +45,7 @@ def main():
         print(f"  {name:16} {os.path.getsize(dst):>9} B  @ 0x{offset:06X}")
 
     manifest = {
-        "name": "LilyStrike",
+        "name": "LilyStrike Plus",
         "version": VERSION,
         "new_install_improv": False,          # first-config is via the device AP
         "new_install_enable_erase": True,     # optional full-erase checkbox

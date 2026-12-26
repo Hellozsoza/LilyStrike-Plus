@@ -1,6 +1,6 @@
 {
-  "name": "LilyStrike",
-  "version": "1.0.1",
+  "name": "LilyStrike Plus",
+  "version": "1.1.0-plus",
   "new_install_improv": false,
   "new_install_enable_erase": true,
   "builds": [
@@ -10,7 +10,7 @@
         {
           "path": "bootloader.bin",
           "offset": 0,
-          "sha256": "31b3c1be45dc5a76aa85c82540d6787b675e711eaf11021a5eea7e36f469c6de"
+          "sha256": "f3a3b23b66f05a3ed40028db71203beb9aab9d85d72ba9190fd241b888af64ba"
         },
         {
           "path": "partitions.bin",
@@ -25,12 +25,12 @@
         {
           "path": "firmware.bin",
           "offset": 65536,
-          "sha256": "fd6f2a133fa0fa09c26933e403f1e79c5ffb7e9ef543c552043521c9c81a7ad5"
+          "sha256": "717a629c1ebd323b31103060cded5388624bab1fb7b77497cea0d05950ae333a"
         },
         {
           "path": "littlefs.bin",
           "offset": 13172736,
-          "sha256": "326e696efb5f2bba43cbbbfd97f120972225fc611acc0369ed7ca9ab7e3e4269"
+          "sha256": "d124f1e086729d21c57eaaf9506abb8176cdb5caaa340a6f0425728ebcaf2e35"
         }
       ]
     }

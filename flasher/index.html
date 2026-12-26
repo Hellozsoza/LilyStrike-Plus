@@ -45,12 +45,13 @@
     <img src="logo.jpg" alt="LilyStrike" style="max-width:420px;width:100%;height:auto">
   </header>
   <h1 style="font-size:22px;margin:2px 0 20px">Web <span style="color:var(--green)">Flasher</span></h1>
-  <div class="ver">v1.0.1 &middot; ESP32-S3 &middot; 16 MB flash &middot; firmware + web UI in one pass</div>
+  <div class="ver">v1.1.0-plus &middot; LILYGO T-Dongle S3 Plus (ESP32-S3 &middot; 16 MB Flash &middot; 8 MB OPI PSRAM) &middot; firmware + web UI in one pass</div>
 
   <div class="card">
     <h2>Install</h2>
-    <p style="margin-top:0">Plug the LilyGo T-Dongle-S3 in with a <b>data</b> USB cable, then press
-      <b>Connect</b>. Everything — bootloader, partition table, firmware and the encrypted web UI —
+    <p style="margin-top:0">Plug the LILYGO T-Dongle S3 Plus in directly (or with a <b>data</b> USB cable), then press
+      <b>Connect &amp; Install</b>. If the serial port does not appear, hold the <b>BOOT</b> button while plugging it in.
+      Everything — bootloader, partition table, patched firmware and updated web UI —
       is written in one pass. No drivers, no toolchain.</p>
     <esp-web-install-button manifest="manifest.json">
       <button slot="activate">Connect &amp; Install</button>
@@ -77,14 +78,14 @@
   <div class="card">
     <h2>What you're installing</h2>
     <div class="grid">
-      <div class="feat"><b>BadUSB / DuckyScript</b><span>50+ command interpreter — variables, conditionals, OS fingerprinting, human-like typing, HID combos.</span></div>
+      <div class="feat"><b>IR TV Remote &amp; TV-B-Gone</b><span>Emulate 10 major TV brands (Samsung, LG, Sony, Panasonic, Philips, TCL/Roku, Hisense, Toshiba, Vizio, Sharp) over GPIO7 IR, send custom/raw IR, or run 24-code TV-B-Gone.</span></div>
+      <div class="feat"><b>PNG, JPG &amp; GIF Display</b><span>Upload and display static PNG/JPG images and animated GIFs on the built-in 160&times;80 ST7735 screen with automatic aspect-ratio scaling and PSRAM buffering.</span></div>
+      <div class="feat"><b>Rotatable Screen</b><span>One-click 180&deg; flip (or 0&deg;/90&deg;/180&deg;/270&deg; rotation) saved in NVS so pictures and text are never upside down when plugged into the opposite USB side.</span></div>
+      <div class="feat"><b>BadUSB / DuckyScript</b><span>55+ command interpreter with quoted-string argument support (&quot;...&quot; / '...'), variables, conditionals, IR &amp; media commands, OS fingerprinting, and HID combos.</span></div>
       <div class="feat"><b>Live Control</b><span>Drive keyboard, mouse and media keys of the host from the browser, in real time.</span></div>
       <div class="feat"><b>WiFi Attacks &amp; Recon</b><span>Deauth + EAPOL capture with hashcat 22000 export, EvilAP captive portal, Karma probing, live packet analyzer, host recon.</span></div>
       <div class="feat"><b>AI Interface (MCP)</b><span>Drive the whole device from Claude or any MCP client — payloads, scripts, system control.</span></div>
-      <div class="feat"><b>Encrypted Storage</b><span>AES-256-GCM for scripts, logs and captures. Exfiltrated files land encrypted on the dongle.</span></div>
-      <div class="feat"><b>False Thumbdrive</b><span>Boots as an innocent read-only USB stick backed by an isolated disk image.</span></div>
-      <div class="feat"><b>Stealth by Design</b><span>Sleepy screen, dark LED, spoofable USB identity and MAC, kill switches on BOOT.</span></div>
-      <div class="feat"><b>Web UI + OTA</b><span>Full management interface over WiFi; firmware and web-UI updates over the air.</span></div>
+      <div class="feat"><b>Encrypted Storage &amp; OTA</b><span>AES-256-GCM for scripts, logs and captures, False Thumbdrive mode, plus WiFi OTA firmware &amp; Web UI updates.</span></div>
     </div>
   </div>
 
@@ -98,11 +99,11 @@
       <tr><td>Join WiFi</td><td>BadUSB page → autostart script <code>CONNECT_AP your-ssid your-pass</code></td></tr>
     </table>
     <p style="margin-bottom:0">Full guides in the repository —
-      <a href="https://github.com/SaturnsVoid/LilyStrike/blob/main/docs/DUCKYSCRIPT.md">DUCKYSCRIPT.md</a>,
-      <a href="https://github.com/SaturnsVoid/LilyStrike/blob/main/docs/WEB-UI.md">WEB-UI.md</a>,
-      <a href="https://github.com/SaturnsVoid/LilyStrike/blob/main/docs/MCP.md">MCP.md</a>,
-      <a href="https://github.com/SaturnsVoid/LilyStrike/blob/main/docs/SECURITY.md">SECURITY.md</a>,
-      <a href="https://github.com/SaturnsVoid/LilyStrike/blob/main/docs/TROUBLESHOOTING.md">TROUBLESHOOTING.md</a>.</p>
+      <a href="https://github.com/Hellozsoza/LilyStrike/blob/main/docs/DUCKYSCRIPT.md">DUCKYSCRIPT.md</a>,
+      <a href="https://github.com/Hellozsoza/LilyStrike/blob/main/docs/WEB-UI.md">WEB-UI.md</a>,
+      <a href="https://github.com/Hellozsoza/LilyStrike/blob/main/docs/MCP.md">MCP.md</a>,
+      <a href="https://github.com/Hellozsoza/LilyStrike/blob/main/docs/SECURITY.md">SECURITY.md</a>,
+      <a href="https://github.com/Hellozsoza/LilyStrike/blob/main/docs/TROUBLESHOOTING.md">TROUBLESHOOTING.md</a>.</p>
   </div>
 
   <div class="note danger">

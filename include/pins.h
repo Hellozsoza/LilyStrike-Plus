@@ -38,3 +38,6 @@
 #define SD_D1_PIN           17      // unused in 1-bit mode but defined for 4-bit
 #define SD_D2_PIN           21
 #define SD_D3_PIN           18
+
+// ---- Infrared Transmitter (T-Dongle-S3 Plus) ------------------------------
+#define PIN_IR_SEND         7       // Onboard IR LED on T-Dongle-S3 Plus

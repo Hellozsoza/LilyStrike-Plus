@@ -9,6 +9,7 @@
 // BTN  : BOOT GPIO0, active LOW, simple debounce.
 // ============================================================================
 #include "hw.h"
+#include "media.h"
 #include "crypt.h"
 #include "pins.h"
 #include "config.h"
@@ -21,6 +22,19 @@ Adafruit_ST7735* tft = nullptr;
 static bool sdOK = false;
 static volatile bool btnFlag = false;
 static bool s_screenOn = false;
+static SemaphoreHandle_t s_tftMtx = nullptr;
+static String s_lastText;
+static uint16_t s_lastFg = 0x07E0;
+static uint16_t s_lastBg = 0x0000;
+static bool s_showingText = false;
+
+void tftLock() {
+    if (!s_tftMtx) s_tftMtx = xSemaphoreCreateRecursiveMutex();
+    xSemaphoreTakeRecursive(s_tftMtx, portMAX_DELAY);
+}
+void tftUnlock() {
+    if (s_tftMtx) xSemaphoreGiveRecursive(s_tftMtx);
+}
 
 // Pololu APA102 software-SPI on the SDK pin map (DI=40, CI=39).
 static APA102<LED_DI_PIN, LED_CI_PIN> apaStrip;
@@ -77,7 +91,7 @@ bool initAll() {
     // exact panel needs (confirmed against the panel's
     // config: offset_x=26, offset_y=1). BLACKTAB writes off-screen => static.
     tft->initR(INITR_MINI160x80_PLUGIN);
-    tft->setRotation(3);                 // landscape matching dongle shell
+    tft->setRotation(cfg.screenRotation & 3);  // persisted orientation (default 3)
     tft->fillScreen(ST77XX_BLACK);
     if (cfg.screenOnBoot) screenOn(); else screenOff();
 
@@ -118,6 +132,7 @@ bool initAll() {
     else {
         if (!SD_MMC.exists("/scripts")) SD_MMC.mkdir("/scripts");
         if (!SD_MMC.exists("/logs"))    SD_MMC.mkdir("/logs");
+        if (!SD_MMC.exists("/media"))   SD_MMC.mkdir("/media");
     }
     return sdOK;
 }
@@ -140,7 +155,12 @@ void screenOn() {
     ledcWrite(0, 255 - cfg.screenBrightness);
 #endif
     s_screenOn = true;
-    if (tft) { tft->fillScreen(ST77XX_BLACK); tft->setTextColor(ST77XX_MAGENTA); }
+    // Note: do not wipe GRAM here if media or text is already drawn; just ensure text color
+    if (tft) {
+        tftLock();
+        tft->setTextColor(s_lastFg, s_lastBg);
+        tftUnlock();
+    }
 }
 bool screenIsOn() { return s_screenOn; }
 // Push cfg.screenBrightness to the PWM without touching anything else.
@@ -152,7 +172,38 @@ void applyBrightness() {
     if (backlightPWM) ledcWrite(0, 255 - cfg.screenBrightness);
 #endif
 }
+uint8_t screenRotation() { return cfg.screenRotation & 3; }
+uint16_t screenWidth()  { return tft ? tft->width()  : TFT_WIDTH_PX; }
+uint16_t screenHeight() { return tft ? tft->height() : TFT_HEIGHT_PX; }
+
+void applyRotation() {
+    if (!tft) return;
+    bool hadMedia = media::currentPath().length() > 0;
+    if (hadMedia) media::stop();
+    tftLock();
+    tft->setRotation(cfg.screenRotation & 3);
+    tft->fillScreen(ST77XX_BLACK);
+    tftUnlock();
+    if (hadMedia) {
+        media::onRotationChanged();
+    } else if (s_showingText && s_lastText.length()) {
+        screenText(s_lastText, s_lastFg, s_lastBg);
+    }
+}
+
+void setRotation(uint8_t rot) {
+    cfg.screenRotation = rot & 3;
+    configSaveDisplay();
+    applyRotation();
+    logLine("hw: screen rotation set to " + String(cfg.screenRotation));
+}
+
+void flipScreen() {
+    setRotation((cfg.screenRotation + 2) & 3);
+}
+
 void screenOff() {
+    media::stop();
     // After ledcAttach() the pin is PWM-owned: digitalWrite is ignored.
     // Must zero/detach the LEDC channel or "off" silently does nothing.
 #if ESP_ARDUINO_VERSION_MAJOR >= 3
@@ -164,15 +215,32 @@ void screenOff() {
     s_screenOn = false;
 }
 
-void screenClear() { if (tft) tft->fillScreen(ST77XX_BLACK); }
+void screenClear() {
+    media::clearCurrent();
+    s_showingText = false;
+    s_lastText = "";
+    if (tft) {
+        tftLock();
+        tft->fillScreen(ST77XX_BLACK);
+        tftUnlock();
+    }
+}
 
-void screenText(const String& t) {
+void screenText(const String& t, uint16_t fg565, uint16_t bg565) {
+    media::clearCurrent();
+    s_lastText = t;
+    s_lastFg = fg565;
+    s_lastBg = bg565;
+    s_showingText = true;
     if (!tft) return;
-    tft->fillScreen(ST77XX_BLACK);
+    tftLock();
+    tft->fillScreen(bg565);
+    tft->setTextColor(fg565, bg565);
     tft->setCursor(2, 2);
     tft->setTextSize(1);
     tft->setTextWrap(true);
     tft->print(t);
+    tftUnlock();
 }
 
 // ---------------------------------------------------------------------------

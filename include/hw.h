@@ -26,8 +26,16 @@ void screenOn();                    // backlight on
 void screenOff();                   // works even after PWM was attached
 bool screenIsOn();
 void applyBrightness();             // push cfg.screenBrightness live
+void applyRotation();               // push cfg.screenRotation live + re-render
+void setRotation(uint8_t rot);      // set 0..3, save to NVS, apply live
+void flipScreen();                  // rotate 180 degrees (3<->1, 0<->2)
+uint8_t screenRotation();
+uint16_t screenWidth();
+uint16_t screenHeight();
 void screenClear();                 // fill black
-void screenText(const String& t);   // simple status text line(s)
+void screenText(const String& t, uint16_t fg565 = 0x07E0, uint16_t bg565 = 0x0000);
+void tftLock();
+void tftUnlock();
 extern Adafruit_ST7735* tft;        // raw access for future steps
 
 // ---- Button ---------------------------------------------------------------

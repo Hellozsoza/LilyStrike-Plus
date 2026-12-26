@@ -15,6 +15,8 @@
 #include <WiFi.h>
 #include "config.h"
 #include "hw.h"
+#include "ir.h"
+#include "media.h"
 #include <esp_ota_ops.h>
 #include "pins.h"
 #include "ducky.h"
@@ -141,6 +143,8 @@ void setup() {
 
     ducky::initOnce();
     detectos::initHook();
+    ir::init();
+    media::init();
 
     // USB HID device presence detection:
     // TinyUSB reports "connected" when a host enumerates/configures the CDC -

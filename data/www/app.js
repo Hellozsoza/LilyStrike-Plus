@@ -44,6 +44,10 @@ const ICONS = {
   antenna:'<circle cx="12" cy="7" r="2.2" fill="currentColor"/><path d="M12 9.5V21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M7.8 11.2a6 6 0 0 1 0-8.4M16.2 2.8a6 6 0 0 1 0 8.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none"/>',
   // logout: door + arrow (stroke)
   logout:'<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>',
+  // ir: remote emitter waves
+  ir:'<rect x="7" y="9" width="10" height="13" rx="2" stroke="currentColor" stroke-width="1.8" fill="none"/><circle cx="12" cy="13.5" r="1.3" fill="currentColor"/><path d="M9.5 17.5h5M8.5 6.5a5 5 0 0 1 7 0M6 4a8.5 8.5 0 0 1 12 0" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none"/>',
+  // display: screen with image frame
+  display:'<rect x="2" y="4" width="20" height="13" rx="2" stroke="currentColor" stroke-width="1.8" fill="none"/><circle cx="8" cy="9" r="1.4" fill="currentColor"/><path d="M4 15l5-4 4 3 3-2.5 4 3.5M8 20h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>',
 };
 const icon = (n,s=16) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none">${ICONS[n]||ICONS.file}</svg>`;
 
@@ -214,9 +218,9 @@ const CODE = () => $("#code");
 // Regenerate when adding commands to ducky.cpp.
 const FLOW = /^(ELSE_IF|IF_SSID|IF_WIFI|END_IF|IF_OS|ELSE|IF)\b/i;
 const CMD = /^(DEFAULT_DELAY|DEFAULTDELAY|RELEASE_KEY|RIGHTARROW|LEFTARROW|DOWNARROW|BACKSPACE|PAGEDOWN|CAPSLOCK|STRINGLN|HOLD_KEY|UPARROW|WINDOWS|CONTROL|COMMAND|INSERT|DELETE|PAGEUP|ESCAPE|STRING|REPEAT|SHIFT|SPACE|DELAY|ENTER|ALTGR|CTRL|HOME|APP|GUI|ALT|TAB|F\d{1,2})\b/i;
-const CUSTOM = /^(MOUSE_MOVE_SMOOTH|BRUTEFORCE_LOGIN|BRUTEFORCE_PIN|SELF_DESTRUCT|DISABLE_CAPS|JIGGLE_MOUSE|PCAP_CAPTURE|SCREEN_STATS|MOUSE_CLICK|RANDOM_CHAR|SCREEN_TEXT|TRIGGER_KEY|USB_STORAGE|WAIT_BUTTON|CONNECT_AP|HUMAN_TYPE|RANDOM_NUM|RESET_FIRM|RUN_SCRIPT|SCREEN_CLR|SCREEN_OFF|DETECT_OS|DISCON_AP|LED_BLINK|SCREEN_ON|SSID_SPAM|USB_SPOOF|ON_ERROR|LED_OFF|DEAUTH|GET_IP|LED_ON|REBOOT|TUNNEL|LABEL|GOTO|STOP|LOG|VAR)\b/i;
+const CUSTOM = /^(MOUSE_MOVE_SMOOTH|BRUTEFORCE_LOGIN|BRUTEFORCE_PIN|SELF_DESTRUCT|SCREEN_ROTATE|DISABLE_CAPS|JIGGLE_MOUSE|PCAP_CAPTURE|SCREEN_STATS|MOUSE_CLICK|RANDOM_CHAR|SCREEN_TEXT|TRIGGER_KEY|USB_STORAGE|WAIT_BUTTON|CONNECT_AP|HUMAN_TYPE|IR_TVBGONE|RANDOM_NUM|RESET_FIRM|RUN_SCRIPT|SCREEN_CLR|SCREEN_IMG|SCREEN_OFF|DETECT_OS|DISCON_AP|LED_BLINK|SCREEN_ON|SSID_SPAM|USB_SPOOF|ON_ERROR|IR_SEND|LED_OFF|DEAUTH|GET_IP|IR_RAW|LED_ON|REBOOT|TUNNEL|IR_TV|LABEL|GOTO|STOP|LOG|VAR)\b/i;
 const FLOW_W = /\b(ELSE_IF|IF_SSID|IF_WIFI|END_IF|IF_OS|ELSE|IF)\b/gi;
-const CUSTOM_W = /\b(MOUSE_MOVE_SMOOTH|BRUTEFORCE_LOGIN|BRUTEFORCE_PIN|SELF_DESTRUCT|DISABLE_CAPS|JIGGLE_MOUSE|PCAP_CAPTURE|SCREEN_STATS|MOUSE_CLICK|RANDOM_CHAR|SCREEN_TEXT|TRIGGER_KEY|USB_STORAGE|WAIT_BUTTON|CONNECT_AP|HUMAN_TYPE|RANDOM_NUM|RESET_FIRM|RUN_SCRIPT|SCREEN_CLR|SCREEN_OFF|DETECT_OS|DISCON_AP|LED_BLINK|SCREEN_ON|SSID_SPAM|USB_SPOOF|ON_ERROR|LED_OFF|DEAUTH|GET_IP|LED_ON|REBOOT|TUNNEL|LABEL|GOTO|STOP|LOG|VAR)\b/gi;
+const CUSTOM_W = /\b(MOUSE_MOVE_SMOOTH|BRUTEFORCE_LOGIN|BRUTEFORCE_PIN|SELF_DESTRUCT|SCREEN_ROTATE|DISABLE_CAPS|JIGGLE_MOUSE|PCAP_CAPTURE|SCREEN_STATS|MOUSE_CLICK|RANDOM_CHAR|SCREEN_TEXT|TRIGGER_KEY|USB_STORAGE|WAIT_BUTTON|CONNECT_AP|HUMAN_TYPE|IR_TVBGONE|RANDOM_NUM|RESET_FIRM|RUN_SCRIPT|SCREEN_CLR|SCREEN_IMG|SCREEN_OFF|DETECT_OS|DISCON_AP|LED_BLINK|SCREEN_ON|SSID_SPAM|USB_SPOOF|ON_ERROR|IR_SEND|LED_OFF|DEAUTH|GET_IP|IR_RAW|LED_ON|REBOOT|TUNNEL|IR_TV|LABEL|GOTO|STOP|LOG|VAR)\b/gi;
 const CMD_W = /\b(DEFAULT_DELAY|DEFAULTDELAY|RELEASE_KEY|RIGHTARROW|LEFTARROW|DOWNARROW|BACKSPACE|PAGEDOWN|CAPSLOCK|STRINGLN|HOLD_KEY|UPARROW|WINDOWS|CONTROL|COMMAND|INSERT|DELETE|PAGEUP|ESCAPE|REPEAT|SHIFT|SPACE|DELAY|ENTER|ALTGR|CTRL|HOME|APP|GUI|ALT|TAB|F\d{1,2})\b/gi;
 
 function hlArgs(rest) {
@@ -442,10 +446,12 @@ async function fbGo(p){
     $("#fbTable").innerHTML="<tr><th>Name</th><th>Size</th><th style='width:40%'>Actions</th></tr>"+
      items.map(f=>{
        const fp=(fbCur==="/")?"/"+f.name:fbCur+"/"+f.name;
-       const cls=f.dir?"f-dir":f.name.endsWith(".ds")?"f-ds":/\.(zip|img|bin)$/i.test(f.name)?"f-img":"f-file";
+       const isImg=/\.(png|jpe?g|gif)$/i.test(f.name);
+       const cls=f.dir?"f-dir":f.name.endsWith(".ds")?"f-ds":(isImg||/\.(zip|img|bin)$/i.test(f.name))?"f-img":"f-file";
        const act=f.dir
          ?`<a href="#" onclick="fbGo('${esc(fp)}');return false">Open</a>`
          :`${f.name.endsWith(".ds")?`<a href="#" onclick="runSd('${esc(fp)}');return false">Run</a> · `:""}
+           ${isImg?`<a href="#" onclick="showMediaFile('${esc(fp)}');return false">Show</a> · `:""}
            <a href="#" onclick="editSd('${esc(fp)}');return false">Edit</a> ·
            <a href="#" onclick="delFb('${esc(fp)}');return false" class="err">Delete</a>`;
        return `<tr class="frow ${cls}"><td>${fileIcon(f.name,f.dir)}${esc(f.name)}</td>
@@ -1006,8 +1012,10 @@ const REF_GROUPS=[
  ["LED_OFF","Turn the LED off.","LED_OFF"],
  ["LED_BLINK <times> #RRGGBB","Blink n times, 250 ms on/off. Defaults: 5x red.","LED_BLINK 3 #00FF00"],
  ["SCREEN_ON / SCREEN_OFF","Backlight on/off.","SCREEN_ON\nDELAY 2000\nSCREEN_OFF"],
- ["SCREEN_TEXT <text> [#RRGGBB]","Show text on the built-in screen, optional hex color.","SCREEN_TEXT Pwned #00FF00"],
- ["SCREEN_CLR","Clear the display.","SCREEN_CLR"],
+ ["SCREEN_TEXT <text> [#RRGGBB]","Show text on the built-in screen, optional hex color. Wrap text containing spaces in quotes to pass it as a single argument.","SCREEN_TEXT \"Hello World\" #00FF00"],
+ ["SCREEN_IMG <path>","Display a PNG, JPG, or animated GIF on the built-in ST7735 screen (auto-scaled & centered for current rotation). Supports SD paths like /media/logo.png or LittleFS lfs:/media/logo.png.","SCREEN_IMG \"/media/my logo.png\""],
+ ["SCREEN_ROTATE <0|1|2|3|FLIP>","Rotate the built-in screen (0=Portrait 0°, 1=Landscape 90°, 2=Portrait 180°, 3=Landscape 270°). Use FLIP to rotate 180° when plugged into the opposite USB side. Persists in NVS.","SCREEN_ROTATE FLIP"],
+ ["SCREEN_CLR","Clear the display and stop any active GIF animation.","SCREEN_CLR"],
  ["WAIT_BUTTON [secs] [CONTINUE|STOP]","Wait for the BOOT button. If timeout expires: CONTINUE (default) keeps running, STOP aborts the script.","WAIT_BUTTON 60 STOP\nSTRING nobody pressed the button in 60s"],
 ]],
 ["Input & Randomness",[
@@ -1042,6 +1050,13 @@ const REF_GROUPS=[
  ["DEAUTH <ssid> [seconds] [method]","Deauth attack against an AP by SSID: scans for it, captures stations via promiscuous sniffing, sends deauth frames, captures EAPOL handshakes to /pcap/. Methods: 0=deauth, 1=disassoc, 2=auth flood, 3=EAPOL-Logoff, 4=beacon spam. Runs once for the given time then restores normal WiFi. Device OFFLINE during. BOOT aborts. AUTHORIZED NETWORKS ONLY.","DEAUTH TargetNetwork 30 0"],
  ["SSID_SPAM <seconds> [name1,name2,...]","Beacon flood: broadcasts fake AP beacons (up to 16 networks, sweeping channels 1-13 so scanners everywhere see them). No names = 16 random networks. Blocks the script; device OFFLINE during. AUTHORIZED USE ONLY.","SSID_SPAM 60 CoffeeShop,Airport_Free_WiFi,Hotel_Guest"],
  ["PCAP_CAPTURE <seconds> [channel]","Promiscuous full-traffic WiFi capture to /pcap/*.pcap on SD (openable in Wireshark). Blocks the script while running. Captures containing WPA handshakes are auto-converted to hashcat 22000 format (.22000 next to the .pcap).","PCAP_CAPTURE 60 6"],
+ ["Quoted Arguments (\"...\" / '...')","Multi-argument commands (CONNECT_AP, DEAUTH, USB_SPOOF, SCREEN_TEXT, SCREEN_IMG, VAR, IF_SSID, SSID_SPAM, BRUTEFORCE_LOGIN, etc.) recognize double and single quotes so strings with spaces count as 1 argument and are passed as-is.","CONNECT_AP \"My Home WiFi\" 'my pass 123'\nUSB_SPOOF 046D C31C \"Logitech Inc\" \"USB Keyboard\""],
+]],
+["IR Remote (T-Dongle S3 Plus)",[
+ ["IR_TV <brand> <button>","Send a built-in TV remote command via the GPIO7 IR LED. Brands: samsung, lg, sony, panasonic, philips, tcl, hisense, toshiba, vizio, sharp. Buttons: power, mute, vol_up, vol_down, ch_up, ch_down, source, menu, up, down, left, right, ok, back, home, info, exit, 0..9.","IR_TV samsung power\nDELAY 1000\nIR_TV samsung mute"],
+ ["IR_SEND <protocol> <hex> [bits] [repeat]","Send a custom IR code. Protocols: NEC, SAMSUNG, SONY, LG, RC5, RC6, PANASONIC, JVC, SHARP.","IR_SEND SAMSUNG 0xE0E040BF 32 0"],
+ ["IR_RAW <kHz> <us1,us2,...>","Transmit a raw IR mark/space timing array in microseconds at the specified carrier frequency (typically 38 kHz).","IR_RAW 38 9000,4500,560,560,560,1690"],
+ ["IR_TVBGONE [START|STOP]","Cycle through 24 universal TV power-off codes across major brands (Samsung, LG, Sony, Panasonic, Philips, TCL, Hisense, Toshiba, Vizio, Sharp, JVC, etc.).","IR_TVBGONE START"],
 ]],
 ];
 
@@ -1162,6 +1177,13 @@ function settingsView(){
     <label><input type="checkbox" id="ledOnBoot" style="width:auto"> LED on at boot</label>
     <label>Backlight brightness (0–255)
       <input type="number" id="brightness" min="0" max="255" value="128"></label>
+    <label>Screen rotation (USB orientation)
+      <select id="screenRotation">
+        <option value="0">0 — Portrait 0° (80×160)</option>
+        <option value="1">1 — Landscape 90° (160×80, USB right)</option>
+        <option value="2">2 — Portrait 180° (80×160)</option>
+        <option value="3">3 — Landscape 270° (160×80, USB left)</option>
+      </select></label>
     <label><input type="checkbox" id="autoDetectOS" style="width:auto"> Auto-detect OS on plug-in (cached until unplug)</label>
   </div>
   <div class="setcard"><h3>${icon("keyboard")} USB Identity (Spoofing)</h3>
@@ -1268,6 +1290,7 @@ async function loadSettingsState(){
     $("#screenOnBoot").checked=!!s.screenOnBoot;
     $("#ledOnBoot").checked=!!s.ledOnBoot;
     $("#brightness").value=s.brightness??128;
+    $("#screenRotation").value=String(s.rotation??3);
     $("#autoDetectOS").checked=!!s.autoDetectOS;
       if(s.permOff) toast("Interface is PERMANENTLY disabled (on reboot)","err");
     $("#mcpEnabled").checked=!!s.mcpEnabled;
@@ -1406,6 +1429,7 @@ async function saveSettings(){
   b.screenOnBoot=$("#screenOnBoot").checked;
   b.ledOnBoot=$("#ledOnBoot").checked;
   b.brightness=+$("#brightness").value;
+  b.rotation=+$("#screenRotation").value;
   b.autoDetectOS=$("#autoDetectOS").checked;
   b.tempOff=$("#tempOff").checked;
   await jpost("/api/settings", b);
@@ -1490,9 +1514,260 @@ SCREEN_CLR
 SCREEN_OFF`],
 ];
 
+/* ============================== IR REMOTE ============================= */
+let irTimer=null, irBrandsCache=null;
+function irView(){
+  view.innerHTML=`<div class="setgrid">
+    <div class="setcard"><h3>${icon("ir")} TV Remote Emulator (GPIO7 IR)</h3>
+      <p class="desc">Point the T-Dongle S3 Plus IR emitter toward the TV and pick a brand.</p>
+      <label>TV Brand<select id="irBrand" onchange="irRenderPad()"></select></label>
+      <div id="irProtoHint" class="muted" style="font-size:12px;margin-bottom:8px"></div>
+      <div class="ir-pad" id="irPad"></div>
+      <div class="ir-num" id="irNum"></div>
+    </div>
+    <div class="setcard"><h3>${icon("bolt")} TV-B-Gone (Universal Power Off)</h3>
+      <p class="desc">Sweeps 24 major TV power-off codes (Samsung, LG, Sony, Panasonic, Philips, TCL, Hisense, Toshiba, Vizio, Sharp, JVC, and more).</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="primary" id="tvbgStart" onclick="irTvbgStart()">Start TV-B-Gone</button>
+        <button class="danger" id="tvbgStop" onclick="irTvbgStop()">Stop</button>
+      </div>
+      <div class="pbar"><div id="tvbgBar" style="width:0%"></div></div>
+      <div id="tvbgStat" class="muted" style="font-size:12px">Idle</div>
+    </div>
+    <div class="setcard"><h3>${icon("ir")} Custom IR Code</h3>
+      <p class="desc">Transmit any protocol + hex value directly over the IR LED.</p>
+      <label>Protocol<select id="irProto">
+        <option>NEC</option><option>SAMSUNG</option><option>SONY</option>
+        <option>LG</option><option>RC5</option><option>RC6</option>
+        <option>PANASONIC</option><option>JVC</option><option>SHARP</option>
+      </select></label>
+      <label>Hex Code<input id="irCode" placeholder="0xE0E040BF" value="0xE0E040BF"></label>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <label>Bits (0 = default)<input id="irBits" type="number" min="0" max="64" value="32"></label>
+        <label>Repeat<input id="irRep" type="number" min="0" max="10" value="0"></label>
+      </div>
+      <button class="small primary" onclick="irSendCustom()">Send IR Code</button>
+    </div>
+    <div class="setcard"><h3>${icon("ir")} Raw IR Timings</h3>
+      <p class="desc">Send raw mark/space durations in microseconds (comma or space separated).</p>
+      <label>Carrier (kHz)<input id="irKhz" type="number" min="20" max="60" value="38"></label>
+      <label>Timings (µs)<textarea id="irRaw" rows="3" placeholder="9000, 4500, 560, 560, 560, 1690"></textarea></label>
+      <button class="small primary" onclick="irSendRaw()">Send Raw IR</button>
+    </div>
+  </div>`;
+  irLoadBrands();
+  irPollTvbg();
+  irTimer=setInterval(irPollTvbg, 1000);
+}
+async function irLoadBrands(){
+  try{
+    if(!irBrandsCache){ const r=await api("/api/ir/brands"); irBrandsCache=r.brands||[]; }
+    const sel=$("#irBrand"); if(!sel)return;
+    sel.innerHTML=irBrandsCache.map(b=>`<option value="${esc(b.id)}">${esc(b.name)}</option>`).join("");
+    irRenderPad();
+  }catch(e){ toast("Failed to load IR brands","err"); }
+}
+function irRenderPad(){
+  const sel=$("#irBrand"); if(!sel||!irBrandsCache)return;
+  const b=irBrandsCache.find(x=>x.id===sel.value)||irBrandsCache[0]; if(!b)return;
+  const hint=$("#irProtoHint"); if(hint) hint.textContent="Protocol: "+b.protocol;
+  const has=k=>(b.buttons||[]).includes(k);
+  const btn=(k,lbl,cls="")=>has(k)?`<button class="${cls}" onclick="irPress('${esc(b.id)}','${esc(k)}')">${lbl}</button>`:`<span></span>`;
+  $("#irPad").innerHTML=[
+    btn("power","POWER","ir-pwr"), btn("source","INPUT"), btn("mute","MUTE"),
+    btn("vol_up","VOL +"), btn("up","▲"), btn("ch_up","CH +"),
+    btn("left","◀"), btn("ok","OK","ir-ok"), btn("right","▶"),
+    btn("vol_down","VOL −"), btn("down","▼"), btn("ch_down","CH −"),
+    btn("menu","MENU"), btn("home","HOME"), btn("back","BACK"),
+    btn("info","INFO"), btn("exit","EXIT"), "<span></span>"
+  ].join("");
+  const nums=["1","2","3","4","5","6","7","8","9","0"];
+  $("#irNum").innerHTML=nums.filter(has).map(n=>`<button onclick="irPress('${esc(b.id)}','${n}')">${n}</button>`).join("");
+}
+async function irPress(brand, button){
+  try{
+    const r=await jpost("/api/ir/tv",{brand, button});
+    r.ok ? toast(`IR sent: ${brand} ${button}`) : toast(r.error||"IR send failed","err");
+  }catch(e){ toast("IR error","err"); }
+}
+async function irSendCustom(){
+  try{
+    const r=await jpost("/api/ir/send",{
+      protocol:$("#irProto").value,
+      code:$("#irCode").value.trim(),
+      bits:+$("#irBits").value||0,
+      repeat:+$("#irRep").value||0
+    });
+    r.ok ? toast("Custom IR sent") : toast(r.error||"IR send failed","err");
+  }catch(e){ toast("IR send failed","err"); }
+}
+async function irSendRaw(){
+  const raw=$("#irRaw").value.split(/[\s,]+/).map(x=>parseInt(x,10)).filter(n=>Number.isFinite(n)&&n>0);
+  if(!raw.length) return toast("Enter timing values in microseconds","err");
+  try{
+    const r=await jpost("/api/ir/raw",{khz:+$("#irKhz").value||38, raw});
+    r.ok ? toast(`Raw IR sent (${raw.length} pulses)`) : toast(r.error||"Raw IR failed","err");
+  }catch(e){ toast("Raw IR failed","err"); }
+}
+async function irTvbgStart(){
+  try{ await jpost("/api/ir/tvbgone/start",{}); toast("TV-B-Gone started"); irPollTvbg(); }
+  catch(e){ toast("Failed to start TV-B-Gone","err"); }
+}
+async function irTvbgStop(){
+  try{ await jpost("/api/ir/tvbgone/stop",{}); toast("TV-B-Gone stopped"); irPollTvbg(); }
+  catch(e){ toast("Failed to stop TV-B-Gone","err"); }
+}
+async function irPollTvbg(){
+  const stat=$("#tvbgStat"), bar=$("#tvbgBar"); if(!stat||!bar)return;
+  try{
+    const s=await api("/api/ir/tvbgone/status");
+    const pct=s.total?Math.round(100*s.sent/s.total):0;
+    bar.style.width=(s.running?pct:(s.sent===s.total&&s.total?100:0))+"%";
+    stat.textContent=s.running?`Transmitting code ${s.sent} / ${s.total}...`:(s.sent?`Finished (${s.sent} / ${s.total} codes sent)`:"Idle");
+  }catch(e){}
+}
+
+/* =========================== DISPLAY & MEDIA ========================== */
+function displayView(){
+  view.innerHTML=`<div class="setgrid">
+    <div class="setcard"><h3>${icon("display")} Orientation &amp; Rotation</h3>
+      <p class="desc">Flip 180° when the USB port is on the opposite side so pictures and text are never upside down. Saved automatically.</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+        <button class="primary" onclick="scrFlip()">↻ Flip 180°</button>
+        <button class="small" onclick="scrCmd({on:true})">Screen On</button>
+        <button class="small" onclick="scrCmd({on:false})">Screen Off</button>
+        <button class="small" onclick="scrCmd({clear:true})">Clear</button>
+      </div>
+      <div class="rot-grid" id="rotBtns">
+        <button class="small rot-btn" data-r="0" onclick="scrRotate(0)">0° Portrait (80×160)</button>
+        <button class="small rot-btn" data-r="1" onclick="scrRotate(1)">90° Landscape (USB Right)</button>
+        <button class="small rot-btn" data-r="2" onclick="scrRotate(2)">180° Portrait (80×160)</button>
+        <button class="small rot-btn" data-r="3" onclick="scrRotate(3)">270° Landscape (USB Left)</button>
+      </div>
+      <label>Brightness: <span id="scrBrVal" class="mono">128</span>
+        <input type="range" id="scrBr" min="0" max="255" value="128"
+          oninput="$('#scrBrVal').textContent=this.value"
+          onchange="scrCmd({brightness:+this.value})"></label>
+      <div id="scrInfo" class="muted" style="font-size:12px"></div>
+    </div>
+    <div class="setcard"><h3>${icon("display")} Quick Text</h3>
+      <p class="desc">Draw custom text on the built-in 160×80 ST7735 screen.</p>
+      <label>Text<input id="scrTxt" placeholder="Hello LilyStrike"></label>
+      <div style="display:flex;gap:12px;align-items:center;margin-bottom:10px">
+        <label style="margin:0">Text <input type="color" id="scrFg" value="#00e676" style="width:44px;height:30px;padding:2px"></label>
+        <label style="margin:0">BG <input type="color" id="scrBg" value="#000000" style="width:44px;height:30px;padding:2px"></label>
+      </div>
+      <button class="small primary" onclick="scrSendText()">Show Text</button>
+    </div>
+    <div class="setcard"><h3>${icon("folder")} Upload Picture / GIF</h3>
+      <p class="desc">Upload PNG, JPG, or animated GIF images to the SD card (or LittleFS fallback). Auto-scaled &amp; centered for the current screen orientation.</p>
+      <input type="file" id="mediaUp" accept=".png,.jpg,.jpeg,.gif,image/png,image/jpeg,image/gif">
+      <label style="margin-top:8px"><input type="checkbox" id="mediaAutoShow" checked style="width:auto"> Display immediately after upload</label>
+      <div style="display:flex;gap:8px;margin-top:8px;align-items:center">
+        <button class="small primary" id="mediaUpBtn" onclick="mediaUpload()">Upload Image</button>
+        <span id="mediaUpStat" class="muted" style="font-size:12px"></span>
+      </div>
+    </div>
+    <div class="setcard"><h3>${icon("display")} Stored Media (PNG / JPG / GIF)</h3>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+        <button class="small" onclick="mediaRefresh()">Refresh</button>
+        <button class="small danger" onclick="mediaStop()">Stop GIF</button>
+      </div>
+      <div id="mediaNow" class="muted" style="font-size:12px;margin-bottom:6px"></div>
+      <div id="mediaList" class="media-list"></div>
+    </div>
+  </div>`;
+  mediaRefresh();
+}
+function scrUpdateRotUI(rot, w, h){
+  document.querySelectorAll("#rotBtns .rot-btn").forEach(b=>b.classList.toggle("active", +b.dataset.r===rot));
+  const info=$("#scrInfo"); if(info) info.textContent=`Active orientation: rotation ${rot} (${w}×${h})`;
+}
+async function scrRotate(r){
+  const res=await jpost("/api/dev/screen",{rotate:r});
+  scrUpdateRotUI(res.rotation??r, res.width??160, res.height??80);
+  toast(`Screen rotated to ${res.rotation??r}`);
+}
+async function scrFlip(){
+  const res=await jpost("/api/dev/screen",{flip:true});
+  scrUpdateRotUI(res.rotation??3, res.width??160, res.height??80);
+  toast(`Screen flipped 180° (rotation ${res.rotation??""})`);
+}
+async function scrCmd(body){
+  await jpost("/api/dev/screen", body);
+  toast("Display updated");
+}
+async function scrSendText(){
+  const text=$("#scrTxt").value;
+  if(!text.length) return toast("Enter text first","err");
+  await jpost("/api/dev/screen",{text, fg:$("#scrFg").value, bg:$("#scrBg").value});
+  toast("Text shown on screen");
+}
+async function showMediaFile(path){
+  try{
+    const r=await jpost("/api/media/show",{path});
+    r.ok ? toast("Displaying "+path) : toast(r.error||"Failed to display image","err");
+  }catch(e){ toast("Failed to display image","err"); }
+}
+async function mediaStop(){
+  await jpost("/api/media/stop",{});
+  toast("Playback stopped");
+  mediaRefresh();
+}
+async function mediaDelete(path){
+  if(!(await confirmModal("Delete "+path+"?"))) return;
+  await api("/api/media?path="+encodeURIComponent(path),{method:"DELETE"});
+  toast("Deleted "+path);
+  mediaRefresh();
+}
+async function mediaRefresh(){
+  try{
+    const r=await api("/api/media");
+    scrUpdateRotUI(r.rotation??3, r.width??160, r.height??80);
+    const now=$("#mediaNow");
+    if(now) now.textContent=r.current?`Currently showing: ${r.current}${r.playing?" (playing GIF)":""}`:"No image currently displayed";
+    const list=$("#mediaList"); if(!list)return;
+    const files=r.files||[];
+    if(!files.length){ list.innerHTML=`<div class="muted" style="font-size:12.5px">No PNG, JPG, or GIF files found yet. Upload one above!</div>`; return; }
+    list.innerHTML=files.map(f=>`<div class="media-row">
+      <span class="m-tag">${esc(f.type||"img")}</span>
+      <span class="m-name">${esc(f.name)}</span>
+      <span class="muted" style="font-size:11.5px">${(f.size/1024).toFixed(1)} KB · ${esc(f.storage||"sd")}</span>
+      <button class="small primary" onclick="showMediaFile('${esc(f.path)}')">Show</button>
+      <button class="small danger" onclick="mediaDelete('${esc(f.path)}')">Delete</button>
+    </div>`).join("");
+  }catch(e){ toast("Could not load media list","err"); }
+}
+function mediaUpload(){
+  const f=$("#mediaUp").files[0];
+  if(!f) return toast("Choose a PNG, JPG, or GIF file first","err");
+  if(!/\.(png|jpe?g|gif)$/i.test(f.name)) return toast("Only PNG, JPG, and GIF files are supported","err");
+  const btn=$("#mediaUpBtn"), st=$("#mediaUpStat");
+  btn.disabled=true; st.textContent="Uploading 0%...";
+  const xhr=new XMLHttpRequest();
+  xhr.open("POST","/api/media/upload?name="+encodeURIComponent(f.name));
+  xhr.upload.onprogress=e=>{ if(e.lengthComputable) st.textContent=`Uploading ${Math.round(100*e.loaded/e.total)}%...`; };
+  xhr.onload=async()=>{
+    btn.disabled=false;
+    if(xhr.status===200){
+      let res={}; try{ res=JSON.parse(xhr.responseText); }catch{}
+      st.textContent="Uploaded "+(res.path||f.name);
+      toast("Image uploaded");
+      if($("#mediaAutoShow").checked && res.path) await showMediaFile(res.path);
+      mediaRefresh();
+    }else{
+      st.textContent="";
+      toast("Upload failed: "+xhr.responseText.slice(0,120),"err");
+    }
+  };
+  xhr.onerror=()=>{ btn.disabled=false; st.textContent=""; toast("Upload failed","err"); };
+  xhr.send(f);
+}
+
 /* ============================== ROUTER ================================ */
 const NAV=[
  ["tools","BadUSB","bolt"],["files","Files","folder"],
+ ["ir","IR Remote","ir"],["display","Display","display"],
  ["wifiscan","WiFi Tools","wifi"],
  ["deauth","Deauth","deauth"],
  ["control","Live Control","keyboard"],["evilap","EvilAP","antenna"],
@@ -1508,10 +1783,12 @@ function buildNav(){
     + `<a href="#" id="logout" style="color:var(--err)">${icon("logout")} Logout</a>`;
 }
 function route(){
-  clearInterval(statusTimer); clearInterval(evilTimer); clearInterval(ctrlTimer);
+  clearInterval(statusTimer); clearInterval(evilTimer); clearInterval(ctrlTimer); clearInterval(irTimer);
   const h=(location.hash||"#tools").slice(1);
   document.querySelectorAll("#nav a").forEach(a=>a.classList.toggle("active",a.dataset.h===h));
   if(h==="files")filesView();
+  else if(h==="ir")irView();
+  else if(h==="display")displayView();
   else if(h==="wifiscan")wifiscanView();
   else if(h==="deauth")deauthView();
   else if(h==="control")controlView();

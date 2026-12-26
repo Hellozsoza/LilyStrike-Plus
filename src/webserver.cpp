@@ -46,6 +46,8 @@
 #include "config.h"
 #include "crypt.h"
 #include "hw.h"
+#include "ir.h"
+#include "media.h"
 #include "ducky.h"
 #include <WiFi.h>
 #include "websrv_shim.h"
@@ -61,6 +63,7 @@
 #include <mbedtls/base64.h>
 #include <ESPmDNS.h>
 #include <Update.h>
+#include <StreamString.h>
 #include <esp_partition.h>
 #include "power.h"
 #include "detect_os.h"
@@ -1259,15 +1262,137 @@ static void hDevLed() {
     hw::ledSet(c);
     json(200, "{\"ok\":true}");
 }
+static uint16_t parseHex565(String h, uint16_t def565) {
+    h.trim();
+    if (h.startsWith("#")) h = h.substring(1);
+    if (h.length() != 6) return def565;
+    uint32_t v = strtoul(h.c_str(), nullptr, 16);
+    uint8_t r = (v >> 16) & 0xFF, g = (v >> 8) & 0xFF, b = v & 0xFF;
+    return ((uint16_t)(r & 0xF8) << 8) | ((uint16_t)(g & 0xFC) << 3) | (b >> 3);
+}
+
 static void hDevScreen() {
     requireAuth(); if (!isAuthed()) return;
     String a = server.arg("action");
-    if      (a == "on")  hw::screenOn();
-    else if (a == "off") hw::screenOff();
-    else if (a == "text") hw::screenText(server.arg("t"));
-    else if (a == "clear")hw::screenClear();
-    else return jsonErr(400, "action=on|off|text|clear");
+    if      (a == "on")    hw::screenOn();
+    else if (a == "off")   hw::screenOff();
+    else if (a == "text") {
+        uint16_t fg = parseHex565(server.arg("fg"), 0x07E0);
+        uint16_t bg = parseHex565(server.arg("bg"), 0x0000);
+        hw::screenOn();
+        hw::screenText(server.arg("t"), fg, bg);
+    }
+    else if (a == "clear") hw::screenClear();
+    else if (a == "rotate") {
+        int rot = server.arg("rot").toInt();
+        hw::setRotation((uint8_t)(rot & 3));
+    }
+    else if (a == "flip")  hw::flipScreen();
+    else if (a == "brightness") {
+        cfg.screenBrightness = (uint8_t)constrain(server.arg("v").toInt(), 0, 255);
+        configSaveDisplay();
+        hw::applyBrightness();
+    }
+    else if (a == "img") {
+        if (!media::showFile(server.arg("path")))
+            return jsonErr(400, media::lastError());
+    }
+    else if (a == "stop")  media::stop();
+    else return jsonErr(400, "action=on|off|text|clear|rotate|flip|brightness|img|stop");
+    json(200, "{\"ok\":true,\"rotation\":" + String(hw::screenRotation()) +
+              ",\"width\":" + String(hw::screenWidth()) +
+              ",\"height\":" + String(hw::screenHeight()) +
+              ",\"screenOn\":" + String(hw::screenIsOn() ? "true" : "false") + "}");
+}
+
+// ---- Display Media (PNG / JPG / GIF) API -----------------------------------
+static void hMediaList() {
+    requireAuth(); if (!isAuthed()) return;
+    server.sendHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+    json(200, media::listJson());
+}
+static void hMediaShow() {
+    requireAuth(); if (!isAuthed()) return;
+    String path;
+    if (!extractJsonStr(server.arg("plain"), "path", path) || !path.length())
+        return jsonErr(400, "missing path");
+    if (!media::showFile(path)) return jsonErr(400, media::lastError());
+    json(200, "{\"ok\":true,\"current\":\"" + path + "\"}");
+}
+static void hMediaStop() {
+    requireAuth(); if (!isAuthed()) return;
+    media::stop();
     json(200, "{\"ok\":true}");
+}
+static void hMediaDelete() {
+    requireAuth(); if (!isAuthed()) return;
+    String path = server.arg("path");
+    if (!path.length()) return jsonErr(400, "?path=");
+    bool ok = media::removeFile(path);
+    json(ok ? 200 : 500, String("{\"ok\":") + (ok ? "true" : "false") + "}");
+}
+
+// ---- Infrared TV Remote API ------------------------------------------------
+static void hIrBrands() {
+    requireAuth(); if (!isAuthed()) return;
+    json(200, ir::brandsJson());
+}
+static void hIrTv() {
+    requireAuth(); if (!isAuthed()) return;
+    String body = server.arg("plain"), brand, btn;
+    if (!extractJsonStr(body, "brand", brand) || !extractJsonStr(body, "button", btn))
+        return jsonErr(400, "need brand and button");
+    if (!ir::sendTvButton(brand, btn))
+        return jsonErr(400, "unknown brand or button");
+    json(200, "{\"ok\":true}");
+}
+static void hIrSend() {
+    requireAuth(); if (!isAuthed()) return;
+    String body = server.arg("plain"), proto, codeStr;
+    if (!extractJsonStr(body, "protocol", proto) || !extractJsonStr(body, "code", codeStr))
+        return jsonErr(400, "need protocol and code");
+    uint64_t code = strtoull(codeStr.c_str(), nullptr, 16);
+    uint16_t bits = (uint16_t)constrain(extractJsonNum(body, "bits", 0), 0, 64);
+    uint16_t reps = (uint16_t)constrain(extractJsonNum(body, "repeats", 0), 0, 10);
+    if (!ir::sendProtocol(proto, code, bits, reps))
+        return jsonErr(400, "unsupported protocol");
+    json(200, "{\"ok\":true}");
+}
+static void hIrRaw() {
+    requireAuth(); if (!isAuthed()) return;
+    String body = server.arg("plain"), csv;
+    uint16_t khz = (uint16_t)constrain(extractJsonNum(body, "khz", 38), 20, 80);
+    if (!extractJsonStr(body, "raw", csv) || !csv.length())
+        return jsonErr(400, "need raw comma-separated timings");
+    std::vector<uint16_t> timings;
+    int p = 0;
+    while (p < (int)csv.length() && timings.size() < 512) {
+        int sep = csv.indexOf(',', p);
+        String tok = (sep < 0) ? csv.substring(p) : csv.substring(p, sep);
+        tok.trim();
+        if (tok.length()) timings.push_back((uint16_t)constrain(tok.toInt(), 1, 65000));
+        if (sep < 0) break;
+        p = sep + 1;
+    }
+    if (timings.empty() || !ir::sendRaw(timings.data(), (uint16_t)timings.size(), khz))
+        return jsonErr(400, "invalid raw timings");
+    json(200, "{\"ok\":true,\"pulses\":" + String(timings.size()) + "}");
+}
+static void hIrTbgStart() {
+    requireAuth(); if (!isAuthed()) return;
+    ir::startTvBGone();
+    json(200, "{\"ok\":true}");
+}
+static void hIrTbgStop() {
+    requireAuth(); if (!isAuthed()) return;
+    ir::stopTvBGone();
+    json(200, "{\"ok\":true}");
+}
+static void hIrTbgStatus() {
+    requireAuth(); if (!isAuthed()) return;
+    json(200, "{\"running\":" + String(ir::tvBGoneRunning() ? "true" : "false") +
+              ",\"progress\":" + String(ir::tvBGoneProgress()) +
+              ",\"total\":" + String(ir::tvBGoneTotal()) + "}");
 }
 
 // Binary upload: POST /api/filebin?path=/x  body {"b64":"<base64>"}
@@ -1326,6 +1451,8 @@ static void hSettings() {
     // extractJsonNum (extractJsonStr requires quotes and silently failed,
     // leaving brightness stuck at its default).
     cfg.screenBrightness = constrain((int)extractJsonNum(body, "brightness", (long)cfg.screenBrightness), 0, 255);
+    uint8_t prevRot = cfg.screenRotation;
+    cfg.screenRotation   = (uint8_t)(constrain((int)extractJsonNum(body, "rotation", (long)cfg.screenRotation), 0, 3) & 3);
     // interface flags come as booleans - hand-rolled detection:
     if (body.indexOf("\"screenOnBoot\":true") >= 0)  cfg.screenOnBoot = true;
     if (body.indexOf("\"screenOnBoot\":false") >= 0) cfg.screenOnBoot = false;
@@ -1343,6 +1470,7 @@ static void hSettings() {
     if (body.indexOf("\"mcpEnabled\":false") >= 0)   mcp::setEnabled(false);
     configSaveDisplay(); configSaveInterfaceFlags(); configSaveAutoOS();
     hw::applyBrightness();   // brightness slider takes effect immediately
+    if (cfg.screenRotation != prevRot) hw::applyRotation();
 
     logLine("web: settings updated");
     json(200, "{\"ok\":true}");
@@ -1358,6 +1486,7 @@ static void hSettingsGet() {
         ",\"screenOnBoot\":" + String(cfg.screenOnBoot ? "true" : "false") +
         ",\"ledOnBoot\":" + String(cfg.ledOnBoot ? "true" : "false") +
         ",\"brightness\":" + String(cfg.screenBrightness) +
+        ",\"rotation\":" + String(cfg.screenRotation & 3) +
         ",\"autoDetectOS\":" + String(cfg.autoDetectOS ? "true" : "false") +
         ",\"wifiHidden\":" + String(cfg.wifiHidden ? "true" : "false") +
         ",\"mcpEnabled\":" + String(mcp::enabled() ? "true" : "false") +
@@ -1646,11 +1775,66 @@ void setupRoutes() {
     server.on("/api/mkdir", HTTP_POST, hMkdir);
     server.on("/api/filebin", HTTP_POST, hFileBin);   // binary upload (base64)
     server.on("/api/dev/screen", HTTP_GET, hDevScreen); // hardware test
+    // ---- Media (PNG / JPG / GIF) + IR Remote routes ----
+    server.on("/api/media", HTTP_GET, hMediaList);
+    server.on("/api/media", HTTP_DELETE, hMediaDelete);
+    server.on("/api/media/show", HTTP_POST, hMediaShow);
+    server.on("/api/media/stop", HTTP_POST, hMediaStop);
+    server.on("/api/ir/brands", HTTP_GET, hIrBrands);
+    server.on("/api/ir/tv", HTTP_POST, hIrTv);
+    server.on("/api/ir/send", HTTP_POST, hIrSend);
+    server.on("/api/ir/raw", HTTP_POST, hIrRaw);
+    server.on("/api/ir/tvbgone/start", HTTP_POST, hIrTbgStart);
+    server.on("/api/ir/tvbgone/stop", HTTP_POST, hIrTbgStop);
+    server.on("/api/ir/tvbgone/status", HTTP_GET, hIrTbgStatus);
     server.on("/api/settings", HTTP_POST, hSettings);
     server.on("/api/settings", HTTP_GET, hSettingsGet);   // form loads saved values
     server.on("/login.html", HTTP_GET, hLoginHtml);
     server.on("/", HTTP_GET, hIndex);
     server.on("/index.html", HTTP_GET, hIndex);
+
+    // ---- Streaming media upload (POST /api/media/upload?name=foo.gif) ----
+    auto* mediaUp = new AsyncCallbackWebHandler();
+    mediaUp->setUri("/api/media/upload"); mediaUp->setMethod(HTTP_POST);
+    static File   s_mFile;
+    static bool   s_mActive = false;
+    static bool   s_mUseLfs = false;
+    static String s_mPath;
+    static size_t s_mWritten = 0;
+    mediaUp->onBody([](AsyncWebServerRequest* r, uint8_t* d, size_t len, size_t index, size_t total) {
+        if (index == 0) {
+            s_mActive = false; s_mWritten = 0;
+            if (!r->hasHeader("Cookie")) return;
+            const AsyncWebHeader* h = r->getHeader("Cookie");
+            if (!h) return;
+            String c = h->value(); int p = c.indexOf("sid=");
+            if (p < 0) return;
+            String tok = c.substring(p + 4); int e = tok.indexOf(';');
+            if (e >= 0) tok = tok.substring(0, e); tok.trim();
+            if (!sessionActive(tok)) return;
+            String nm = r->hasParam("name") ? r->getParam("name")->value() : String("image.png");
+            if (!media::isImageFile(nm) || total == 0 || total > 2 * 1024 * 1024) return;
+            s_mPath = media::targetPathForUpload(nm, s_mUseLfs);
+            if (!s_mUseLfs) sdLock();
+            s_mFile = s_mUseLfs ? LittleFS.open(s_mPath, FILE_WRITE) : SD_MMC.open(s_mPath, FILE_WRITE);
+            if (!s_mFile) { if (!s_mUseLfs) sdUnlock(); return; }
+            s_mActive = true;
+        }
+        if (s_mActive && s_mFile) {
+            s_mWritten += s_mFile.write(d, len);
+        }
+    });
+    mediaUp->onRequest([](AsyncWebServerRequest* r) {
+        bool ok = s_mActive;
+        if (s_mFile) s_mFile.close();
+        if (s_mActive && !s_mUseLfs) sdUnlock();
+        s_mActive = false;
+        if (!ok) { r->send(400, "application/json", "{\"ok\":false,\"error\":\"upload rejected (auth/type/size)\"}"); return; }
+        String retPath = (s_mUseLfs ? "lfs:" : "") + s_mPath;
+        logLine("media: uploaded " + retPath + " (" + String(s_mWritten) + "B)");
+        r->send(200, "application/json", "{\"ok\":true,\"path\":\"" + retPath + "\",\"size\":" + String(s_mWritten) + "}");
+    });
+    server.raw().addHandler(mediaUp);
     // ---- OTA firmware update (streaming; bypasses the shim body buffer) ----
     auto* ota = new AsyncCallbackWebHandler();
     ota->setUri("/api/ota"); ota->setMethod(HTTP_POST);
