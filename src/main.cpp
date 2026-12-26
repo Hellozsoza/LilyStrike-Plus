@@ -136,6 +136,14 @@ void setup() {
     // Hardware first: MSC (USB_STORAGE) needs the SD mounted before the
     // USB stack comes up, otherwise beginCard bails with "no SD".
     bool sdOk = hw::initAll();
+    if (sdOk && !g_state.safeMode) {
+        if (configSyncSD()) {
+            hw::applyRotation();
+            hw::applyBrightness();
+            if (cfg.screenOnBoot) hw::screenOn(); else hw::screenOff();
+            spoof::load();
+        }
+    }
     logRestoreTail();   // crash context: pre-reboot log lines back in the ring
     if (!sdOk) {
         // SD missing is non-fatal but note it on screen briefly

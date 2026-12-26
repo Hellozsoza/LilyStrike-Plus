@@ -40,13 +40,21 @@ extern DeviceConfig cfg;
 // (factory defaults in RAM; saved settings remain untouched on flash).
 void configLoad(bool safeMode = false);
 
-// Persist a single field group. Fine-grained saves avoid wearing NVS.
+// Persist a single field group (NVS + SD /config.json).
 void configSaveWiFi();
 void configSaveLogin();
 void configSaveEncryption();
 void configSaveDisplay();
 void configSaveInterfaceFlags();
 void configSaveAutoOS();
+void configSaveAll();
+
+// Persist full configuration snapshot to /config.json on SD card.
+bool configSaveToSD();
+
+// Sync NVS <-> SD (/config.json) right after SD mount during boot.
+// Returns true if config was restored from SD after a fresh flash.
+bool configSyncSD();
 
 // Wipe everything back to defaults (Settings page "Reset Firmware" light path).
 void configFactoryReset();

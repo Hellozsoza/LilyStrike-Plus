@@ -765,6 +765,7 @@ static void hSysSet() {
     if (extractJsonStr(body, "tunnelUrl", v))   t.putString("url", v);
     if (extractJsonStr(body, "tunnelToken", v)) t.putString("token", v);
     t.end();
+    configSaveToSD();
     logLine("web: system config updated");
     json(200, "{\"ok\":true,\"note\":\"MAC changes apply at next boot\"}");
 }
@@ -783,6 +784,7 @@ static void hEulaSet() {
     Preferences p; p.begin("pcfg", false);
     p.putBool("eulaOk", true);
     p.end();
+    configSaveToSD();
     logLine("web: EULA accepted");
     json(200, "{\"ok\":true}");
 }
@@ -1026,13 +1028,12 @@ static void hConfigImport() {
     if (j.indexOf("\"autoDetectOS\":true") >= 0) cfg.autoDetectOS = true;
     if (j.indexOf("\"autoDetectOS\":false") >= 0) cfg.autoDetectOS = false;
     bool mcpOn = j.indexOf("\"mcpEnabled\":true") >= 0;
-    configSaveWiFi(); configSaveLogin(); configSaveEncryption();
-    configSaveDisplay(); configSaveAutoOS();
     Preferences t; t.begin("tunnel", false);
     if (extractJsonStr(j, "tunnelUrl", v)) t.putString("url", v);
     if (extractJsonStr(j, "tunnelToken", v)) t.putString("token", v);
     t.end();
     mcp::setEnabled(mcpOn);
+    configSaveAll();
     tunnel::loadAndMaybeStart();
     logLine("web: config backup restored - rebooting");
     json(200, "{\"ok\":true,\"reboot\":true}");
@@ -1225,6 +1226,7 @@ static void hSpoofSet() {
         p.putBool("randBoot", rp);
         p.end();
         if (rp) spoof::randomize();   // immediate effect this boot
+        configSaveToSD();
         logLine(String("web: identity random-per-boot ") + (rp?"ON":"OFF"));
         return json(200, "{\"ok\":true}");
     }
@@ -1247,6 +1249,7 @@ static void hSpoofSet() {
         spoof::set(vid, pid, vendor, product, serial);
     }
     spoof::save();
+    configSaveToSD();
     logLine("web: identity spoofed -> " + spoof::vendor() + " " + spoof::product());
     json(200, "{\"ok\":true,\"note\":\"applies on next boot/plug-in\"}");
 }
@@ -1526,8 +1529,6 @@ static void hSettings() {
     if (extractJsonStr(body, "webPass", v) && v.length()) strlcpy(cfg.webPass, v.c_str(), sizeof(cfg.webPass));
     if (extractJsonStr(body, "encPassword", v) && v.length()) strlcpy(cfg.encPassword, v.c_str(), sizeof(cfg.encPassword));
 
-    configSaveWiFi(); configSaveLogin(); configSaveEncryption();
-
     // display group - brightness is an UNQUOTED JSON number, so it needs
     // extractJsonNum (extractJsonStr requires quotes and silently failed,
     // leaving brightness stuck at its default).
@@ -1553,7 +1554,7 @@ static void hSettings() {
     // mcp::setEnabled() persists to NVS and registers /mcp at runtime.
     if (body.indexOf("\"mcpEnabled\":true") >= 0)    mcp::setEnabled(true);
     if (body.indexOf("\"mcpEnabled\":false") >= 0)   mcp::setEnabled(false);
-    configSaveDisplay(); configSaveInterfaceFlags(); configSaveAutoOS();
+    configSaveAll();
     hw::applyBrightness();   // brightness slider takes effect immediately
     if (cfg.screenRotation != prevRot) hw::applyRotation();
 
