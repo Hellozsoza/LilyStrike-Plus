@@ -460,18 +460,21 @@ static void gifTaskFn(void* pv) {
         if (delayMs < 20) delayMs = 20;
         if (delayMs > 5000) delayMs = 5000;
         uint32_t endAt = millis() + (uint32_t)delayMs;
-        while (!s_gifStop && (int32_t)(endAt - millis()) > 0) {
-            delay(10);
-        }
-        if (s_gifStop) break;
 
-        delayMs = 0;
+        int nextDelay = 0;
         ctx->frameReady = false;
-        int r = ctx->gif->playFrame(false, &delayMs, nullptr);
+        int r = ctx->gif->playFrame(false, &nextDelay, nullptr);
         if (ctx->frameReady && !s_gifStop) {
             blitScaledToScreen(ctx->canvas, ctx->canvasW, ctx->canvasH,
                                ctx->fb, ctx->scrW, ctx->scrH);
         }
+
+        while (!s_gifStop && (int32_t)(endAt - millis()) > 0) {
+            uint32_t rem = endAt - millis();
+            delay(rem > 5 ? 5 : rem);
+        }
+        if (s_gifStop) break;
+
         if (r == 0) {
             ctx->gif->reset();
             memset(ctx->canvas, 0, canvasBytes);
@@ -482,6 +485,7 @@ static void gifTaskFn(void* pv) {
             logLine("media: GIF decode error " + String(ctx->gif->getLastError()));
             break;
         }
+        delayMs = nextDelay;
     }
 
     s_activeGif = nullptr;

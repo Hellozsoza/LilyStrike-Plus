@@ -2050,7 +2050,16 @@ function displayView(){
     </div>
     <div class="setcard"><h3>${icon("folder")} Upload Picture / GIF</h3>
       <p class="desc">Upload PNG, JPG, or animated GIF images to the SD card (or LittleFS fallback). Auto-scaled &amp; centered for the current screen orientation.</p>
-      <input type="file" id="mediaUp" accept=".png,.jpg,.jpeg,.gif,image/png,image/jpeg,image/gif">
+      <input type="file" id="mediaUp" accept=".png,.jpg,.jpeg,.gif,image/png,image/jpeg,image/gif" onchange="onMediaFilePick()">
+      <div id="gifOptBox" style="display:none;margin-top:10px;padding:10px;background:var(--bg2);border:1px solid var(--border);border-radius:8px">
+        <div style="display:flex;justify-content:space-between;font-size:11.5px;font-weight:600;margin-bottom:4px">
+          <span>High Framerate</span>
+          <span id="gifModeLbl" style="color:var(--accent)">Balanced (120×60)</span>
+          <span>High Quality</span>
+        </div>
+        <input type="range" id="gifMode" min="0" max="2" step="1" value="1" oninput="updateGifModeLbl()">
+        <div class="muted" style="font-size:11.5px;margin-top:4px">Saves all 3 versions (<code>_fps</code>, <code>_mid</code>, <code>_hq</code>) and displays the selected mode.</div>
+      </div>
       <label style="margin-top:8px"><input type="checkbox" id="mediaAutoShow" checked style="width:auto"> Display immediately after upload</label>
       <div style="display:flex;gap:8px;margin-top:8px;align-items:center">
         <button class="small primary" id="mediaUpBtn" onclick="mediaUpload()">Upload Image</button>
@@ -2179,32 +2188,88 @@ async function optimizeMediaImage(f){
   });
 }
 
+function onMediaFilePick(){
+  const f=$("#mediaUp")?.files?.[0];
+  const box=$("#gifOptBox");
+  if(!box) return;
+  const isGif=!!(f && /\.gif$/i.test(f.name));
+  box.style.display=isGif?"":"none";
+  if(isGif) updateGifModeLbl();
+}
+function updateGifModeLbl(){
+  const m=+($("#gifMode")?.value??1);
+  const lbl=$("#gifModeLbl");
+  if(!lbl) return;
+  const names=["High Framerate (80×40)","Balanced (120×60)","High Quality (160×80)"];
+  lbl.textContent=names[m]||names[1];
+}
+function uploadMediaBlob(name, blob, onProg){
+  return new Promise((resolve, reject)=>{
+    const xhr=new XMLHttpRequest();
+    xhr.open("POST","/api/media/upload?name="+encodeURIComponent(name));
+    xhr.upload.onprogress=e=>{ if(e.lengthComputable && onProg) onProg(Math.round(100*e.loaded/e.total)); };
+    xhr.onload=()=>{
+      if(xhr.status===200){
+        let res={}; try{ res=JSON.parse(xhr.responseText); }catch{}
+        resolve(res);
+      }else reject(new Error(xhr.responseText.slice(0,120)||("HTTP "+xhr.status)));
+    };
+    xhr.onerror=()=>reject(new Error("Network error"));
+    xhr.send(blob);
+  });
+}
+
 async function mediaUpload(){
   const f=$("#mediaUp").files[0];
   if(!f) return toast("Choose a PNG, JPG, or GIF file first","err");
   if(!/\.(png|jpe?g|gif)$/i.test(f.name)) return toast("Only PNG, JPG, and GIF files are supported","err");
   const btn=$("#mediaUpBtn"), st=$("#mediaUpStat");
-  btn.disabled=true; st.textContent="Optimizing image...";
-  const opt=await optimizeMediaImage(f);
-  st.textContent="Uploading 0%...";
-  const xhr=new XMLHttpRequest();
-  xhr.open("POST","/api/media/upload?name="+encodeURIComponent(opt.name));
-  xhr.upload.onprogress=e=>{ if(e.lengthComputable) st.textContent=`Uploading ${Math.round(100*e.loaded/e.total)}%...`; };
-  xhr.onload=async()=>{
-    btn.disabled=false;
-    if(xhr.status===200){
-      let res={}; try{ res=JSON.parse(xhr.responseText); }catch{}
-      st.textContent="Uploaded "+(res.path||opt.name)+(opt.note?" — "+opt.note:"");
-      toast(opt.note||"Image uploaded");
-      if($("#mediaAutoShow").checked && res.path) await showMediaFile(res.path);
+  btn.disabled=true;
+
+  if(/\.gif$/i.test(f.name) && window.GifOpt){
+    const chosenIdx=Math.max(0, Math.min(2, +($("#gifMode")?.value??1)));
+    try{
+      st.textContent="Encoding 3 GIF modes (FPS / Balanced / HQ)...";
+      await new Promise(r=>setTimeout(r,20)); // allow UI repaint
+      const variants=await window.GifOpt.encodeGifModes(f);
+      let chosenPath="";
+      for(let i=0;i<variants.length;i++){
+        const v=variants[i];
+        st.textContent=`Uploading ${i+1}/3 (${v.label} · ${(v.blob.size/1024).toFixed(1)} KB)...`;
+        const res=await uploadMediaBlob(v.name, v.blob, pct=>{
+          st.textContent=`Uploading ${i+1}/3 (${v.label}) ${pct}%...`;
+        });
+        if(i===chosenIdx) chosenPath=res.path||("/media/"+v.name);
+      }
+      const chosen=variants[chosenIdx];
+      st.textContent=`Saved 3 GIF modes; showing ${chosen.label} (${chosen.width}×${chosen.height})`;
+      toast(`Uploaded 3 GIF modes — ${chosen.label} active`);
+      if($("#mediaAutoShow").checked && chosenPath) await showMediaFile(chosenPath);
       mediaRefresh();
-    }else{
-      st.textContent="";
-      toast("Upload failed: "+xhr.responseText.slice(0,120),"err");
+      btn.disabled=false;
+      return;
+    }catch(e){
+      // Fallback to raw GIF upload if a GIF uses an unusual/corrupt structure
+      st.textContent="GIF re-encode skipped, uploading original...";
     }
-  };
-  xhr.onerror=()=>{ btn.disabled=false; st.textContent=""; toast("Upload failed","err"); };
-  xhr.send(opt.blob);
+  }
+
+  try{
+    st.textContent="Optimizing image...";
+    const opt=await optimizeMediaImage(f);
+    st.textContent="Uploading 0%...";
+    const res=await uploadMediaBlob(opt.name, opt.blob, pct=>{
+      st.textContent=`Uploading ${pct}%...`;
+    });
+    st.textContent="Uploaded "+(res.path||opt.name)+(opt.note?" — "+opt.note:"");
+    toast(opt.note||"Image uploaded");
+    if($("#mediaAutoShow").checked && res.path) await showMediaFile(res.path);
+    mediaRefresh();
+  }catch(e){
+    st.textContent="";
+    toast("Upload failed: "+(e.message||e),"err");
+  }
+  btn.disabled=false;
 }
 
 /* ============================== ROUTER ================================ */
