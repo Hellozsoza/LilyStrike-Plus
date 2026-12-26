@@ -160,7 +160,20 @@ void setup() {
         p.end();
     }
     web::begin();
-    if (g_state.safeMode) logLine("safe mode: fix settings, reboot to restore your config");    power::apply();                     // CPU clock + TX power
+    if (g_state.safeMode) logLine("safe mode: fix settings, reboot to restore your config");
+    power::apply();                     // CPU clock + TX power
+
+    // Boot-ready LED indicator: 2 orange + 2 teal blinks
+    const RGB bootOrange = {0xFF, 0x48, 0x00};
+    const RGB bootTeal   = {0x00, 0xD0, 0xB0};
+    for (int i = 0; i < 2; i++) {
+        hw::ledSet(bootOrange); delay(140);
+        hw::ledOff();           delay(110);
+    }
+    for (int i = 0; i < 2; i++) {
+        hw::ledSet(bootTeal);   delay(140);
+        hw::ledOff();           delay(110);
+    }
 
     if (cfg.ledOnBoot) { RGB p = {0x80, 0x00, 0xC0}; hw::ledSet(p); }   // purple
 }
