@@ -2,11 +2,13 @@
   <img src="screenshots/logo.jpg" width="560" alt="LilyStrike logo">
 </p>
 
-# LilyStrike
+# LilyStrike Plus
 
-**Advanced pentest & BadUSB toolkit for the LILYGO T-Dongle-S3**
+**Advanced pentest, BadUSB, IR remote & display toolkit for the LILYGO T-Dongle-S3 Plus**
 
-LilyStrike turns a $10-looking USB dongle into a complete offensive-security toolkit: HID payload execution, WiFi recon & attacks, an encrypted storage volume, a full web UI with live WebSocket updates, and an MCP server so an AI assistant can drive the device directly.
+Fork of [SaturnsVoid/LilyStrike](https://github.com/SaturnsVoid/LilyStrike) extended for the **LILYGO T-Dongle-S3 Plus** (v1.1.0-plus) with GPIO7 IR TV remote emulation + TV-B-Gone, PNG/JPG/GIF image display on the built-in screen, 180°/4-way rotatable screen orientation, and quote-aware DuckyScript argument parsing (`"..."` / `'...'`).
+
+LilyStrike turns a $10-looking USB dongle into a complete offensive-security toolkit: HID payload execution, IR TV remote control, WiFi recon & attacks, an encrypted storage volume, a full web UI with live WebSocket updates, and an MCP server so an AI assistant can drive the device directly.
 
 > ⚠️ **AUTHORIZED USE ONLY.** LilyStrike is a penetration-testing tool. Using it against computers, networks, or WiFi systems you do not own or have *written* permission to test is illegal in most jurisdictions. The firmware displays an End-User License Agreement on first use and logs every action to an encrypted log on the card. You are responsible for how you use it.
 
@@ -18,16 +20,20 @@ LilyStrike turns a $10-looking USB dongle into a complete offensive-security too
 
 | Component | Detail |
 |---|---|
-| Board | LILYGO T-Dongle-S3 (ESP32-S3, 16 MB flash, no PSRAM) |
-| Display | ST7735 160×80 color LCD (SPI) |
+| Board | LILYGO T-Dongle-S3 Plus (ESP32-S3, 16 MB QIO flash, 8 MB OPI PSRAM) — standard T-Dongle-S3 also supported via `-e t-dongle-s3` |
+| Display | ST7735 160×80 color LCD (SPI), rotatable 0° / 90° / 180° / 270° with 180° flip |
+| IR Emitter | Infrared LED on GPIO7 (`PIN_IR_SEND`) for TV remote emulation & TV-B-Gone |
 | LED | APA102-2020 addressable RGB |
-| Storage | microSD card (shares the USB connector through the MSC stack) |
+| Storage | microSD card (shares the USB connector through the MSC stack) + LittleFS fallback |
 | Button | BOOT (GPIO0) — safe-mode reset / WAIT_BUTTON trigger |
 | USB | TinyUSB: HID keyboard + mouse + mass storage, simultaneously |
 
 ## Feature overview
 
-- **DuckyScript interpreter** — HID payloads with variables, conditionals (`IF_OS` / `IF_SSID` / `IF_WIFI`), flow control, host-OS fingerprinting, and ~50 device commands (see [`docs/DUCKYSCRIPT.md`](docs/DUCKYSCRIPT.md))
+- **IR TV Remote Emulator & TV-B-Gone** — control 10 major TV brands (Samsung, LG, Sony, Panasonic, Philips, TCL/Roku, Hisense, Toshiba, Vizio, Sharp) via the built-in GPIO7 IR LED, transmit custom protocol/hex codes or raw µs timings, or sweep 24 universal TV-B-Gone power-off codes
+- **PNG, JPG & Animated GIF Display** — upload and display pictures and animated GIFs on the built-in 160×80 ST7735 screen with automatic aspect-ratio scaling and PSRAM buffering
+- **Rotatable Screen** — one-click **Flip 180°** (plus 0° / 90° / 180° / 270° modes) saved in NVS so pictures and text are never upside down when plugged into the opposite USB side
+- **DuckyScript interpreter** — HID payloads with quoted-string argument support (`"..."` and `'...'` count strings with spaces as a single argument and pass them as-is), variables, conditionals (`IF_OS` / `IF_SSID` / `IF_WIFI`), flow control, host-OS fingerprinting, IR & display commands (`IR_TV`, `IR_SEND`, `IR_RAW`, `IR_TVBGONE`, `SCREEN_IMG`, `SCREEN_ROTATE`), and 55+ device commands (see [`docs/DUCKYSCRIPT.md`](docs/DUCKYSCRIPT.md))
 - **Script Studio** — browser IDE with syntax highlighting, encrypted script storage on the SD card, per-script keyboard layout and description
 - **Live packet analyzer** — channel-hopping 802.11 monitor: frame counts, AP list with BSSID/channel/security, last-frame decode, optional `.pcap` capture to SD
 - **Deauth attack** — targeted deauthentication with 5 method variants and live TX counters
@@ -49,8 +55,9 @@ LilyStrike turns a $10-looking USB dongle into a complete offensive-security too
 
 ### 1. Flash (easiest: browser)
 
-Open the [Web Flasher](https://saturnsvoid.github.io/LilyStrike/flasher/) in Chrome or Edge,
-plug the dongle in, click Connect — firmware + web UI install in one pass. No toolchain needed.
+Open the [Web Flasher](https://hellozsoza.github.io/LilyStrike/) in Chrome or Edge,
+plug the T-Dongle-S3 Plus in (hold **BOOT** while plugging in if the serial port does not appear),
+click **Connect & Install** — patched v1.1.0-plus firmware + web UI install in one pass. No toolchain needed.
 (Re-flash/update also possible later over WiFi from the web UI.)
 
 ### 2. Build & flash (from source)
@@ -123,7 +130,7 @@ The [`flasher/`](flasher/) folder is a self-contained browser flasher
 (ESP Web Tools): open the page in Chrome/Edge, click Connect, and the
 firmware + web UI install over USB in one pass — no PlatformIO needed.
 
-- **Live now**: [LilyStrike Web Flasher](https://saturnsvoid.github.io/LilyStrike/flasher/)
+- **Live now**: [LilyStrike Plus Web Flasher](https://hellozsoza.github.io/LilyStrike/)
   (GitHub Pages, rebuilt per release with `python3 tools/package_flasher.py`).
 - **Localhost**: `python3 flasher/serve.py` → http://localhost:8722
   (localhost counts as a secure context, so Web Serial works).
@@ -142,13 +149,15 @@ encrypted SD card via USB storage. See [`examples/README.md`](examples/README.md
 
 ```
 LilyStrike/
-├── src/               firmware sources (one file per subsystem)
+├── boards/            board definitions (dongles3-plus.json + dongles3.json)
+├── src/               firmware sources (one file per subsystem, incl. ir.cpp & media.cpp)
 ├── include/           headers + pin map
 ├── data/www/          web UI (flashed to LittleFS with uploadfs)
+├── flasher/           ESP Web Tools browser flasher + v1.1.0-plus binaries
 ├── examples/          ready-made payload scripts (install / exfil / multi-OS)
-├── tools/relay_server.py  external-access relay (Flask, single file)
-├── docs/              documentation (you are here)
-└── platformio.ini     build config
+├── tools/             flasher packager & external-access relay
+├── docs/              documentation
+└── platformio.ini     build config (default_envs = t-dongle-s3-plus)
 ```
 
 ## Screens
@@ -172,10 +181,10 @@ More on every page in the [Web UI Guide](docs/WEB-UI.md).
 
 ## Building from source
 
-- **Platform:** pioarduino fork of platform-espressif32 (stock `espressif32` is frozen at an old core — do not switch).
+- **Platform:** pioarduino fork of `platform-espressif32` pinned to `55.03.313` (Arduino-ESP32 3.3.13 / ESP-IDF 5.5).
 - **USB mode:** `ARDUINO_USB_MODE=0` (TinyUSB) is required for HID; `CDC_ON_BOOT=0` because the TinyUSB stack is owned by the keyboard.
 - **Raw WiFi TX:** the deauth/PCAP stack overrides a symbol in the WiFi library with `-Wl,-zmuldefs`. Don't remove that flag.
-- Key libraries: AsyncTCP + ESPAsyncWebServer (mathieucarbou), ArduinoJson, Adafruit ST7735, pololu APA102.
+- **Key libraries:** `ESP32Async/AsyncTCP`, `ESP32Async/ESPAsyncWebServer`, `ArduinoJson`, `Adafruit ST7735`, `pololu APA102`, `IRremoteESP8266`, `PNGdec`, `JPEGDEC`, `AnimatedGIF`.
 
 ## License / disclaimer
 
