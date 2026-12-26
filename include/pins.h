@@ -39,6 +39,5 @@
 #define SD_D2_PIN           21
 #define SD_D3_PIN           18
 
-// ---- Infrared Transmitter & Optional Qwiic Receiver (T-Dongle-S3 Plus) ----
+// ---- Infrared Transmitter (T-Dongle-S3 Plus) ------------------------------
 #define PIN_IR_SEND         7       // Onboard IR LED on T-Dongle-S3 Plus
-#define PIN_IR_RECV         44      // Default optional 38kHz IR receiver on Qwiic RX (GPIO44; GPIO43 also supported)

@@ -7,8 +7,6 @@
 #include "hw.h"
 #include <IRremoteESP8266.h>
 #include <IRsend.h>
-#include <IRrecv.h>
-#include <IRutils.h>
 #include <ArduinoJson.h>
 #include <SD_MMC.h>
 #include <LittleFS.h>
@@ -503,118 +501,7 @@ String brandsJson() {
 }
 
 // ============================================================================
-// IR Recording (external 38 kHz IR receiver on Qwiic GPIO44 / GPIO43)
-// ============================================================================
-static IRrecv* s_irrecv = nullptr;
-static decode_results s_res;
-static bool s_recording = false;
-static uint8_t s_recvPin = PIN_IR_RECV;
-
-struct CapturedIr {
-    bool     valid = false;
-    uint32_t seq   = 0;
-    String   proto;
-    String   codeHex;
-    uint16_t bits  = 0;
-    String   rawCsv;
-    uint16_t rawCount = 0;
-    uint16_t khz   = 38;
-};
-static CapturedIr s_cap;
-
-static bool isValidRecvPin(uint8_t pin) {
-    // Allow Qwiic pins (44, 43) and optional spare I2C/PDM pins (10, 11, 8, 9)
-    return pin == 44 || pin == 43 || pin == 10 || pin == 11 || pin == 8 || pin == 9;
-}
-
-bool startRecord(uint8_t pin) {
-    if (!isValidRecvPin(pin)) pin = PIN_IR_RECV;
-    irLock();
-    if (s_irrecv && s_recvPin != pin) {
-        s_irrecv->disableIRIn();
-        delete s_irrecv;
-        s_irrecv = nullptr;
-    }
-    s_recvPin = pin;
-    if (!s_irrecv) {
-        s_irrecv = new IRrecv(s_recvPin, 512, 50, true);
-    }
-    s_irrecv->enableIRIn();
-    s_irrecv->resume();
-    s_recording = true;
-    irUnlock();
-    logLine("ir: recording started on GPIO" + String(s_recvPin));
-    return true;
-}
-
-void stopRecord() {
-    irLock();
-    s_recording = false;
-    if (s_irrecv) s_irrecv->disableIRIn();
-    irUnlock();
-    logLine("ir: recording stopped");
-}
-
-bool isRecording() { return s_recording; }
-
-void handle() {
-    if (!s_recording || !s_irrecv) return;
-    if (!s_irrecv->decode(&s_res)) return;
-
-    if (!s_res.repeat && s_res.rawlen > 4) {
-        irLock();
-        s_cap.valid = true;
-        s_cap.seq++;
-        s_cap.proto = typeToString(s_res.decode_type);
-        s_cap.codeHex = "0x" + uint64ToString(s_res.value, 16);
-        s_cap.bits = s_res.bits;
-        s_cap.khz = 38;
-
-        uint16_t rawLen = getCorrectedRawLength(&s_res);
-        uint16_t* rawArr = resultToRawArray(&s_res);
-        s_cap.rawCsv = "";
-        s_cap.rawCount = 0;
-        if (rawArr) {
-            uint16_t limit = rawLen > 256 ? 256 : rawLen;
-            s_cap.rawCsv.reserve(limit * 6);
-            for (uint16_t i = 0; i < limit; i++) {
-                if (i) s_cap.rawCsv += ",";
-                s_cap.rawCsv += String(rawArr[i]);
-            }
-            s_cap.rawCount = limit;
-            delete[] rawArr;
-        }
-        String logMsg = "ir: captured " + s_cap.proto + " " + s_cap.codeHex +
-                        " (" + String(s_cap.bits) + "b, " + String(s_cap.rawCount) + " raw)";
-        irUnlock();
-        logLine(logMsg);
-    }
-    s_irrecv->resume();
-}
-
-String recordStatusJson() {
-    JsonDocument doc;
-    irLock();
-    doc["recording"]  = s_recording;
-    doc["pin"]        = s_recvPin;
-    doc["hasCapture"] = s_cap.valid;
-    doc["seq"]        = s_cap.seq;
-    if (s_cap.valid) {
-        doc["proto"]    = s_cap.proto;
-        doc["code"]     = s_cap.codeHex;
-        doc["bits"]     = s_cap.bits;
-        doc["raw"]      = s_cap.rawCsv;
-        doc["rawCount"] = s_cap.rawCount;
-        doc["khz"]      = s_cap.khz;
-    }
-    irUnlock();
-    String out;
-    serializeJson(doc, out);
-    return out;
-}
-
-// ============================================================================
-// Saved Custom / Recorded IR Buttons (/ir_codes.json on SD or LittleFS)
+// Saved Custom IR Buttons (/ir_codes.json on SD or LittleFS)
 // ============================================================================
 static const char* kIrCodesPath = "/ir_codes.json";
 

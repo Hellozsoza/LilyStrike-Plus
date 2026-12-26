@@ -16,6 +16,7 @@
 #endif
 #include <AnimatedGIF.h>
 #include <esp_heap_caps.h>
+#include <new>
 
 extern void sdLock();
 extern void sdUnlock();
@@ -379,17 +380,33 @@ static bool decodeAndShowJpg(uint8_t* data, size_t len) {
 // Animated & Static GIF Decoder (AnimatedGIF)
 // ============================================================================
 struct GifTaskCtx {
-    uint8_t*  fileData;
-    size_t    fileLen;
-    uint16_t* canvas;
-    uint16_t* fb;
-    int       canvasW, canvasH;
-    int       scrW, scrH;
-    uint16_t  bgColor;
-    bool      frameReady;
+    AnimatedGIF* gif;
+    uint8_t*     fileData;
+    size_t       fileLen;
+    uint16_t*    canvas;
+    uint16_t*    fb;
+    int          canvasW, canvasH;
+    int          scrW, scrH;
+    uint16_t     bgColor;
+    int          firstDelayMs;
+    bool         frameReady;
 };
 
 static GifTaskCtx* s_activeGif = nullptr;
+
+static void gifFreeCtx(GifTaskCtx* ctx) {
+    if (!ctx) return;
+    if (ctx->gif) {
+        ctx->gif->close();
+        ctx->gif->~AnimatedGIF();
+        free(ctx->gif);
+        ctx->gif = nullptr;
+    }
+    if (ctx->canvas)   { free(ctx->canvas);   ctx->canvas = nullptr; }
+    if (ctx->fb)       { free(ctx->fb);       ctx->fb = nullptr; }
+    if (ctx->fileData) { free(ctx->fileData); ctx->fileData = nullptr; }
+    delete ctx;
+}
 
 static void gifDrawCb(GIFDRAW* pDraw) {
     GifTaskCtx* ctx = s_activeGif;
@@ -431,63 +448,44 @@ static void gifDrawCb(GIFDRAW* pDraw) {
         }
     }
 
-    if (pDraw->y == pDraw->iHeight - 1) {
-        ctx->frameReady = true;
-    }
+    ctx->frameReady = true;
 }
 
 static void gifTaskFn(void* pv) {
     auto* ctx = (GifTaskCtx*)pv;
-    AnimatedGIF* gif = new AnimatedGIF();
-    s_activeGif = ctx;
+    size_t canvasBytes = (size_t)ctx->canvasW * ctx->canvasH * sizeof(uint16_t);
+    int delayMs = ctx->firstDelayMs;
 
-    if (gif) {
-        gif->begin(LITTLE_ENDIAN_PIXELS);
-        if (gif->open(ctx->fileData, (int)ctx->fileLen, gifDrawCb)) {
-            ctx->canvasW = gif->getCanvasWidth();
-            ctx->canvasH = gif->getCanvasHeight();
-            size_t canvasBytes = (size_t)ctx->canvasW * ctx->canvasH * sizeof(uint16_t);
-            ctx->canvas = (uint16_t*)mediaAlloc(canvasBytes);
-            ctx->fb     = (uint16_t*)mediaAlloc((size_t)ctx->scrW * ctx->scrH * sizeof(uint16_t));
-
-            if (ctx->canvas && ctx->fb) {
-                memset(ctx->canvas, 0, canvasBytes);
-                int frameCount = 0;
-                while (!s_gifStop) {
-                    int delayMs = 0;
-                    ctx->frameReady = false;
-                    int r = gif->playFrame(false, &delayMs, nullptr);
-                    if (ctx->frameReady && !s_gifStop) {
-                        blitScaledToScreen(ctx->canvas, ctx->canvasW, ctx->canvasH,
-                                           ctx->fb, ctx->scrW, ctx->scrH);
-                        frameCount++;
-                    }
-                    if (r == 0) {
-                        // End of GIF sequence: if only 1 frame (static GIF), exit task!
-                        if (frameCount <= 1) break;
-                        gif->reset();
-                        memset(ctx->canvas, 0, canvasBytes);
-                        continue;
-                    }
-                    if (r < 0) break;
-                    if (delayMs < 20) delayMs = 20;
-                    if (delayMs > 5000) delayMs = 5000;
-                    uint32_t endAt = millis() + (uint32_t)delayMs;
-                    while (!s_gifStop && (int32_t)(endAt - millis()) > 0) {
-                        delay(10);
-                    }
-                }
-            }
-            gif->close();
+    while (!s_gifStop) {
+        if (delayMs < 20) delayMs = 20;
+        if (delayMs > 5000) delayMs = 5000;
+        uint32_t endAt = millis() + (uint32_t)delayMs;
+        while (!s_gifStop && (int32_t)(endAt - millis()) > 0) {
+            delay(10);
         }
-        delete gif;
+        if (s_gifStop) break;
+
+        delayMs = 0;
+        ctx->frameReady = false;
+        int r = ctx->gif->playFrame(false, &delayMs, nullptr);
+        if (ctx->frameReady && !s_gifStop) {
+            blitScaledToScreen(ctx->canvas, ctx->canvasW, ctx->canvasH,
+                               ctx->fb, ctx->scrW, ctx->scrH);
+        }
+        if (r == 0) {
+            ctx->gif->reset();
+            memset(ctx->canvas, 0, canvasBytes);
+            delayMs = 20;
+            continue;
+        }
+        if (r < 0) {
+            logLine("media: GIF decode error " + String(ctx->gif->getLastError()));
+            break;
+        }
     }
 
     s_activeGif = nullptr;
-    if (ctx->canvas) free(ctx->canvas);
-    if (ctx->fb) free(ctx->fb);
-    if (ctx->fileData) free(ctx->fileData);
-    delete ctx;
+    gifFreeCtx(ctx);
     s_gifRunning = false;
     s_gifTask = nullptr;
     vTaskDelete(nullptr);
@@ -495,20 +493,80 @@ static void gifTaskFn(void* pv) {
 
 static bool startGif(uint8_t* data, size_t len) {
     auto* ctx = new GifTaskCtx{};
+    if (!ctx) { free(data); s_lastError = "GIF ctx alloc failed"; return false; }
     ctx->fileData = data;
     ctx->fileLen  = len;
     ctx->scrW     = hw::screenWidth();
     ctx->scrH     = hw::screenHeight();
 
+    // Allocate AnimatedGIF (~25 KB) in PSRAM so it never starves internal DRAM
+    void* gifMem = mediaAlloc(sizeof(AnimatedGIF));
+    if (!gifMem) {
+        gifFreeCtx(ctx);
+        s_lastError = "GIF decoder alloc failed";
+        return false;
+    }
+    ctx->gif = new (gifMem) AnimatedGIF();
+    ctx->gif->begin(GIF_PALETTE_RGB565_LE);
+
+    if (!ctx->gif->open(ctx->fileData, (int)ctx->fileLen, gifDrawCb)) {
+        int err = ctx->gif->getLastError();
+        gifFreeCtx(ctx);
+        s_lastError = "GIF open failed (err " + String(err) + ")";
+        return false;
+    }
+
+    ctx->canvasW = ctx->gif->getCanvasWidth();
+    ctx->canvasH = ctx->gif->getCanvasHeight();
+    if (ctx->canvasW <= 0 || ctx->canvasH <= 0 || ctx->canvasW > 2048 || ctx->canvasH > 2048) {
+        gifFreeCtx(ctx);
+        s_lastError = "Unsupported GIF dimensions (" + String(ctx->canvasW) + "x" + String(ctx->canvasH) + ")";
+        return false;
+    }
+
+    size_t canvasBytes = (size_t)ctx->canvasW * ctx->canvasH * sizeof(uint16_t);
+    ctx->canvas = (uint16_t*)mediaAlloc(canvasBytes);
+    ctx->fb     = (uint16_t*)mediaAlloc((size_t)ctx->scrW * ctx->scrH * sizeof(uint16_t));
+    if (!ctx->canvas || !ctx->fb) {
+        gifFreeCtx(ctx);
+        s_lastError = "Out of memory for GIF canvas (" + String(ctx->canvasW) + "x" + String(ctx->canvasH) + ")";
+        return false;
+    }
+    memset(ctx->canvas, 0, canvasBytes);
+
+    // Decode and display Frame 0 synchronously so errors surface immediately
+    s_activeGif = ctx;
+    int delayMs = 0;
+    ctx->frameReady = false;
+    int r = ctx->gif->playFrame(false, &delayMs, nullptr);
+    if (ctx->frameReady) {
+        blitScaledToScreen(ctx->canvas, ctx->canvasW, ctx->canvasH,
+                           ctx->fb, ctx->scrW, ctx->scrH);
+    } else {
+        int err = ctx->gif->getLastError();
+        s_activeGif = nullptr;
+        gifFreeCtx(ctx);
+        s_lastError = "GIF frame 0 failed (r=" + String(r) + ", err=" + String(err) + ")";
+        return false;
+    }
+
+    // Single-frame (static) GIF: already displayed, no background task needed
+    if (r == 0) {
+        s_activeGif = nullptr;
+        gifFreeCtx(ctx);
+        return true;
+    }
+
+    ctx->firstDelayMs = delayMs;
     s_gifStop = false;
     s_gifRunning = true;
-    BaseType_t ok = xTaskCreatePinnedToCore(gifTaskFn, "gifplay", 8192, ctx, 1, &s_gifTask, 0);
+    BaseType_t ok = xTaskCreatePinnedToCore(gifTaskFn, "gifplay", 12288, ctx, 1, &s_gifTask, 1);
     if (ok != pdPASS) {
         s_gifRunning = false;
         s_gifTask = nullptr;
-        free(data);
-        delete ctx;
-        s_lastError = "Failed to start GIF task";
+        s_activeGif = nullptr;
+        gifFreeCtx(ctx);
+        s_lastError = "Failed to start GIF playback task";
         return false;
     }
     return true;

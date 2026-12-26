@@ -1441,25 +1441,6 @@ static void hIrTbgStatus() {
               ",\"progress\":" + String(ir::tvBGoneProgress()) +
               ",\"total\":" + String(ir::tvBGoneTotal()) + "}");
 }
-static void hIrRecStart() {
-    requireAuth(); if (!isAuthed()) return;
-    uint8_t pin = PIN_IR_RECV;
-    JsonDocument doc;
-    if (!deserializeJson(doc, server.arg("plain")) && doc["pin"].is<int>()) {
-        pin = (uint8_t)doc["pin"].as<int>();
-    }
-    ir::startRecord(pin);
-    json(200, ir::recordStatusJson());
-}
-static void hIrRecStop() {
-    requireAuth(); if (!isAuthed()) return;
-    ir::stopRecord();
-    json(200, ir::recordStatusJson());
-}
-static void hIrRecStatus() {
-    requireAuth(); if (!isAuthed()) return;
-    json(200, ir::recordStatusJson());
-}
 static void hIrSavedList() {
     requireAuth(); if (!isAuthed()) return;
     json(200, ir::savedListJson());
@@ -1893,9 +1874,6 @@ void setupRoutes() {
     server.on("/api/ir/tvbgone/start", HTTP_POST, hIrTbgStart);
     server.on("/api/ir/tvbgone/stop", HTTP_POST, hIrTbgStop);
     server.on("/api/ir/tvbgone/status", HTTP_GET, hIrTbgStatus);
-    server.on("/api/ir/record/start", HTTP_POST, hIrRecStart);
-    server.on("/api/ir/record/stop", HTTP_POST, hIrRecStop);
-    server.on("/api/ir/record/status", HTTP_GET, hIrRecStatus);
     server.on("/api/ir/saved", HTTP_GET, hIrSavedList);
     server.on("/api/ir/saved", HTTP_POST, hIrSavedSave);
     server.on("/api/ir/saved", HTTP_DELETE, hIrSavedDelete);

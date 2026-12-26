@@ -187,7 +187,6 @@ void loop() {
     if (g_state.thumbMode) { delay(100); return; }   // stealth: MSC only
     web::handle();
     evilap::handle();
-    ir::handle();
     // Hotspot client connect indicator: 1.5 s solid teal LED (non-blocking)
     static uint32_t s_apTealUntil = 0;
     if (s_apClientJoined) {

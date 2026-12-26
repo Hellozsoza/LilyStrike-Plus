@@ -33,14 +33,7 @@ int  tvBGoneTotal();
 // JSON listing of supported brands, buttons, and TV-B-Gone status.
 String brandsJson();
 
-// ---- IR Recording (requires optional external 38 kHz IR receiver on Qwiic GPIO44/43) ----
-void handle();                                   // poll IR receiver in loop()
-bool startRecord(uint8_t pin = PIN_IR_RECV);
-void stopRecord();
-bool isRecording();
-String recordStatusJson();
-
-// ---- Saved Custom / Recorded IR Buttons (SD /ir_codes.json or LittleFS fallback) ----
+// ---- Saved Custom IR Buttons (SD /ir_codes.json or LittleFS fallback) ----
 String savedListJson();
 bool saveCode(const String& name, const String& proto, const String& codeHex,
               uint16_t bits, const String& rawCsv, uint16_t khz = 38);

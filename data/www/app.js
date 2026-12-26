@@ -1746,7 +1746,7 @@ SCREEN_OFF`],
 ];
 
 /* ============================== IR REMOTE ============================= */
-let irTimer=null, irRecTimer=null, irBrandsCache=null, irLastSeq=0, irCaptured=null;
+let irTimer=null, irBrandsCache=null;
 function irView(){
   view.innerHTML=`<div class="setgrid">
     <div class="setcard"><h3>${icon("ir")} TV Remote Emulator (GPIO7 IR)</h3>
@@ -1756,30 +1756,8 @@ function irView(){
       <div class="ir-pad" id="irPad"></div>
       <div class="ir-num" id="irNum"></div>
     </div>
-    <div class="setcard"><h3>${icon("ir")} Record Remote Code</h3>
-      <p class="desc">Capture IR signals from any physical remote to save &amp; replay later. (T-Dongle S3 Plus has onboard IR TX on GPIO7; plug a 38 kHz IR receiver like VS1838B/TSOP38238 into Qwiic RX GPIO44 or TX GPIO43 for live capture.)</p>
-      <label>IR Receiver Pin
-        <select id="irRecPin">
-          <option value="44">Qwiic RX (GPIO44)</option>
-          <option value="43">Qwiic TX (GPIO43)</option>
-        </select>
-      </label>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
-        <button class="primary" id="irRecStartBtn" onclick="irRecStart()">Start Recording</button>
-        <button class="danger" id="irRecStopBtn" onclick="irRecStop()">Stop</button>
-      </div>
-      <div id="irRecStat" class="muted" style="font-size:12px;margin-bottom:8px">Idle</div>
-      <div id="irCapBox" style="display:none;background:var(--bg2);border:1px solid var(--border);border-radius:8px;padding:10px;margin-bottom:10px">
-        <div id="irCapInfo" class="mono" style="font-size:12px;margin-bottom:8px"></div>
-        <label>Save as Button Name<input id="irSaveName" placeholder="e.g. AC Power, Soundbar Mute"></label>
-        <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <button class="small" onclick="irTestCaptured()">Test Send</button>
-          <button class="small primary" onclick="irSaveCaptured()">Save Button</button>
-        </div>
-      </div>
-    </div>
     <div class="setcard"><h3>${icon("bolt")} Saved Remote Buttons</h3>
-      <p class="desc">Click any saved button to transmit it immediately over the GPIO7 IR LED.</p>
+      <p class="desc">Click any saved custom button to transmit it immediately over the GPIO7 IR LED.</p>
       <div id="irSavedList" class="ir-saved-grid"></div>
     </div>
     <div class="setcard"><h3>${icon("bolt")} TV-B-Gone (Universal Power Off)</h3>
@@ -1818,9 +1796,7 @@ function irView(){
   irLoadBrands();
   irLoadSaved();
   irPollTvbg();
-  irPollRec();
   irTimer=setInterval(irPollTvbg, 1000);
-  irRecTimer=setInterval(irPollRec, 500);
 }
 async function irLoadBrands(){
   try{
@@ -1846,70 +1822,6 @@ function irRenderPad(){
   ].join("");
   const nums=["1","2","3","4","5","6","7","8","9","0"];
   $("#irNum").innerHTML=nums.filter(has).map(n=>`<button onclick="irPress('${esc(b.id)}','${n}')">${n}</button>`).join("");
-}
-async function irRecStart(){
-  try{
-    const pin=+($("#irRecPin")?.value||44);
-    const s=await jpost("/api/ir/record/start",{pin});
-    irLastSeq=s.seq||0;
-    irUpdateRecUI(s);
-    toast(`Listening for IR on GPIO${pin}`);
-  }catch(e){ toast("Failed to start IR recording","err"); }
-}
-async function irRecStop(){
-  try{
-    const s=await jpost("/api/ir/record/stop",{});
-    irUpdateRecUI(s);
-    toast("IR recording stopped");
-  }catch(e){ toast("Failed to stop IR recording","err"); }
-}
-async function irPollRec(){
-  if(!$("#irRecStat")) return;
-  try{
-    const s=await api("/api/ir/record/status");
-    irUpdateRecUI(s);
-  }catch(e){}
-}
-function irUpdateRecUI(s){
-  const stat=$("#irRecStat"), box=$("#irCapBox"), info=$("#irCapInfo");
-  if(!stat) return;
-  stat.textContent=s.recording?`Recording on GPIO${s.pin} — point your remote at the receiver and press a button...`:"Idle";
-  stat.style.color=s.recording?"var(--accent)":"";
-  if(s.hasCapture){
-    if(s.seq && s.seq!==irLastSeq){
-      irLastSeq=s.seq;
-      toast(`Captured ${s.proto} ${s.code}`);
-    }
-    irCaptured=s;
-    if(box) box.style.display="";
-    if(info) info.textContent=`Captured: ${s.proto} | ${s.code} (${s.bits} bits, ${s.rawCount||0} raw pulses)`;
-  }
-}
-async function irTestCaptured(){
-  if(!irCaptured) return;
-  const p=(irCaptured.proto||"").toUpperCase();
-  if(p && p!=="UNKNOWN" && p!=="RAW" && irCaptured.code){
-    const r=await jpost("/api/ir/send",{protocol:p, code:irCaptured.code, bits:irCaptured.bits||0, repeat:0});
-    if(r.ok) return toast("Replayed captured "+p);
-  }
-  if(irCaptured.raw){
-    const raw=irCaptured.raw.split(",").map(x=>parseInt(x,10)).filter(n=>n>0);
-    const r=await jpost("/api/ir/raw",{khz:irCaptured.khz||38, raw});
-    return r.ok ? toast("Replayed raw IR") : toast("Replay failed","err");
-  }
-}
-async function irSaveCaptured(){
-  if(!irCaptured) return toast("Record a signal first","err");
-  const name=($("#irSaveName")?.value||"").trim();
-  if(!name) return toast("Enter a button name","err");
-  try{
-    const r=await jpost("/api/ir/saved",{
-      name, proto:irCaptured.proto||"RAW", code:irCaptured.code||"",
-      bits:irCaptured.bits||0, raw:irCaptured.raw||"", khz:irCaptured.khz||38
-    });
-    if(r.ok){ toast("Saved button: "+name); $("#irSaveName").value=""; irLoadSaved(); }
-    else toast(r.error||"Save failed","err");
-  }catch(e){ toast("Save failed","err"); }
 }
 async function irSaveCustom(){
   const name=prompt("Button name to save:");
@@ -2155,7 +2067,7 @@ function buildNav(){
     + `<a href="#" id="logout" style="color:var(--err)">${icon("logout")} Logout</a>`;
 }
 function route(){
-  clearInterval(statusTimer); clearInterval(evilTimer); clearInterval(ctrlTimer); clearInterval(irTimer); clearInterval(irRecTimer);
+  clearInterval(statusTimer); clearInterval(evilTimer); clearInterval(ctrlTimer); clearInterval(irTimer);
   const h=(location.hash||"#tools").slice(1);
   document.querySelectorAll("#nav a").forEach(a=>a.classList.toggle("active",a.dataset.h===h));
   if(h==="files")filesView();
