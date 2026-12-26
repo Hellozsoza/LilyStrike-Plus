@@ -1274,34 +1274,81 @@ static uint16_t parseHex565(String h, uint16_t def565) {
 static void hDevScreen() {
     requireAuth(); if (!isAuthed()) return;
     String a = server.arg("action");
-    if      (a == "on")    hw::screenOn();
-    else if (a == "off")   hw::screenOff();
-    else if (a == "text") {
-        uint16_t fg = parseHex565(server.arg("fg"), 0x07E0);
-        uint16_t bg = parseHex565(server.arg("bg"), 0x0000);
-        hw::screenOn();
-        hw::screenText(server.arg("t"), fg, bg);
+    String body = server.arg("plain");
+    bool handled = false;
+
+    if (a.length()) {
+        handled = true;
+        if      (a == "on")    hw::screenOn();
+        else if (a == "off")   hw::screenOff();
+        else if (a == "text") {
+            uint16_t fg = parseHex565(server.arg("fg"), 0x07E0);
+            uint16_t bg = parseHex565(server.arg("bg"), 0x0000);
+            hw::screenOn();
+            hw::screenText(server.arg("t"), fg, bg);
+        }
+        else if (a == "clear") hw::screenClear();
+        else if (a == "rotate") {
+            int rot = server.arg("rot").toInt();
+            hw::setRotation((uint8_t)(rot & 3));
+        }
+        else if (a == "flip")  hw::flipScreen();
+        else if (a == "brightness") {
+            cfg.screenBrightness = (uint8_t)constrain(server.arg("v").toInt(), 0, 255);
+            configSaveDisplay();
+            if (cfg.screenBrightness > 0 && !hw::screenIsOn()) hw::screenOn();
+            else hw::applyBrightness();
+        }
+        else if (a == "img") {
+            if (!media::showFile(server.arg("path")))
+                return jsonErr(400, media::lastError());
+        }
+        else if (a == "stop")  media::stop();
+        else handled = false;
+    } else if (body.length()) {
+        // JSON body API used by the Display tab
+        String s;
+        if (body.indexOf("\"on\":true") >= 0)   { hw::screenOn();  handled = true; }
+        if (body.indexOf("\"on\":false") >= 0)  { hw::screenOff(); handled = true; }
+        if (body.indexOf("\"clear\":true") >= 0){ hw::screenClear(); handled = true; }
+        if (body.indexOf("\"stop\":true") >= 0) { media::stop(); handled = true; }
+        if (body.indexOf("\"flip\":true") >= 0) { hw::flipScreen(); handled = true; }
+        if (body.indexOf("\"rotate\"") >= 0) {
+            long r = extractJsonNum(body, "rotate", -1);
+            if (r >= 0) { hw::setRotation((uint8_t)(r & 3)); handled = true; }
+        }
+        if (body.indexOf("\"brightness\"") >= 0) {
+            long br = extractJsonNum(body, "brightness", -1);
+            if (br >= 0) {
+                cfg.screenBrightness = (uint8_t)constrain((int)br, 0, 255);
+                configSaveDisplay();
+                if (cfg.screenBrightness > 0 && !hw::screenIsOn()) hw::screenOn();
+                else hw::applyBrightness();
+                handled = true;
+            }
+        }
+        if (extractJsonStr(body, "text", s)) {
+            String fgStr, bgStr;
+            extractJsonStr(body, "fg", fgStr);
+            extractJsonStr(body, "bg", bgStr);
+            uint16_t fg = parseHex565(fgStr, 0x07E0);
+            uint16_t bg = parseHex565(bgStr, 0x0000);
+            hw::screenOn();
+            hw::screenText(s, fg, bg);
+            handled = true;
+        }
+        if (extractJsonStr(body, "img", s) && s.length()) {
+            if (!media::showFile(s)) return jsonErr(400, media::lastError());
+            handled = true;
+        }
     }
-    else if (a == "clear") hw::screenClear();
-    else if (a == "rotate") {
-        int rot = server.arg("rot").toInt();
-        hw::setRotation((uint8_t)(rot & 3));
-    }
-    else if (a == "flip")  hw::flipScreen();
-    else if (a == "brightness") {
-        cfg.screenBrightness = (uint8_t)constrain(server.arg("v").toInt(), 0, 255);
-        configSaveDisplay();
-        hw::applyBrightness();
-    }
-    else if (a == "img") {
-        if (!media::showFile(server.arg("path")))
-            return jsonErr(400, media::lastError());
-    }
-    else if (a == "stop")  media::stop();
-    else return jsonErr(400, "action=on|off|text|clear|rotate|flip|brightness|img|stop");
+
+    if (!handled)
+        return jsonErr(400, "action=on|off|text|clear|rotate|flip|brightness|img|stop");
     json(200, "{\"ok\":true,\"rotation\":" + String(hw::screenRotation()) +
               ",\"width\":" + String(hw::screenWidth()) +
               ",\"height\":" + String(hw::screenHeight()) +
+              ",\"brightness\":" + String(cfg.screenBrightness) +
               ",\"screenOn\":" + String(hw::screenIsOn() ? "true" : "false") + "}");
 }
 
@@ -1779,7 +1826,8 @@ void setupRoutes() {
     server.on("/api/dev/led", HTTP_GET, hDevLed);       // hardware test
     server.on("/api/mkdir", HTTP_POST, hMkdir);
     server.on("/api/filebin", HTTP_POST, hFileBin);   // binary upload (base64)
-    server.on("/api/dev/screen", HTTP_GET, hDevScreen); // hardware test
+    server.on("/api/dev/screen", HTTP_GET, hDevScreen);  // hardware test (query args)
+    server.on("/api/dev/screen", HTTP_POST, hDevScreen); // Display tab (JSON body)
     // ---- Media (PNG / JPG / GIF) + IR Remote routes ----
     server.on("/api/media", HTTP_GET, hMediaList);
     server.on("/api/media", HTTP_DELETE, hMediaDelete);

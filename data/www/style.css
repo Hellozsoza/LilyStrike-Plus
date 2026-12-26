@@ -3,21 +3,21 @@
    Theme via [data-theme] on <html>; persisted in localStorage.
    Purple accent, system font stack (no webfonts - device is offline).
    ==========================================================================*/
-/* Palette: near-black + terminal green + glow */
+/* Palette: Gruvbox Dark (default) + Gruvbox Light */
 :root, [data-theme="dark"]{
-  --bg:#0f0f0f; --bg2:#141414; --panel:#1e1e1e; --panel2:#252525;
-  --text:#e0e0e0; --muted:#6c757d; --accent:#00e676; --accent2:#69f0ae;
-  --accent-dim:rgba(0,230,118,.1); --border:#333; --shadow:0 4px 16px rgba(0,0,0,.55);
-  --ok:#00e676; --warn:#eab308; --err:#ff5252;
-  --code-bg:#000;
-  --glow:0 0 10px rgba(0,230,118,.4);
+  --bg:#282828; --bg2:#1d2021; --panel:#32302f; --panel2:#3c3836;
+  --text:#ebdbb2; --muted:#a89984; --accent:#fe8019; --accent2:#fabd2f;
+  --accent-dim:rgba(254,128,25,.14); --border:#504945; --shadow:0 4px 16px rgba(0,0,0,.45);
+  --ok:#b8bb26; --warn:#fabd2f; --err:#fb4934;
+  --code-bg:#1d2021;
+  --glow:0 0 10px rgba(254,128,25,.32);
 }
 [data-theme="light"]{
-  --bg:#f4f6f4; --bg2:#ffffff; --panel:#ffffff; --panel2:#eef2ee;
-  --text:#1a1f1a; --muted:#6b756b; --accent:#00a84f; --accent2:#00c853;
-  --accent-dim:#e2f6e9; --border:#d4dcd4; --shadow:0 2px 10px rgba(30,60,30,.08);
-  --ok:#00a84f; --warn:#ca8a04; --err:#d32f2f;
-  --code-bg:#10241a;
+  --bg:#fbf1c7; --bg2:#f9f5d7; --panel:#f2e5bc; --panel2:#ebdbb2;
+  --text:#3c3836; --muted:#7c6f64; --accent:#d65d0e; --accent2:#b57614;
+  --accent-dim:rgba(214,93,14,.14); --border:#d5c4a1; --shadow:0 2px 10px rgba(60,56,54,.10);
+  --ok:#79740e; --warn:#b57614; --err:#cc241d;
+  --code-bg:#1d2021;
   --glow:none;
 }
 *{box-sizing:border-box}
@@ -76,8 +76,9 @@ button,.btn{background:var(--accent-dim);color:var(--text);
   transition:filter .15s}
 button:hover{filter:brightness(1.2)}
 button:disabled{opacity:.5;cursor:not-allowed}
-button.primary{background:var(--accent);color:#fff}
-button.danger{border-color:var(--err);background:rgba(239,68,68,.12);color:var(--err)}
+button.primary{background:var(--accent);color:#1d2021}
+[data-theme="light"] button.primary{color:#fbf1c7}
+button.danger{border-color:var(--err);background:rgba(251,73,52,.14);color:var(--err)}
 button.small{padding:5px 10px;font-size:12px;border-radius:6px}
 input,textarea,select{background:var(--bg2);color:var(--text);
   border:1px solid var(--border);border-radius:8px;padding:8px 10px;width:100%;
@@ -90,8 +91,8 @@ table{width:100%;border-collapse:collapse}
 td,th{text-align:left;padding:8px 10px;border-bottom:1px solid var(--border);font-size:13px}
 th{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.5px}
 .badge{padding:2px 10px;border-radius:20px;font-size:11px;font-weight:600}
-.badge.run{background:rgba(34,197,94,.15);color:var(--ok)}
-.badge.fin{background:rgba(99,102,241,.15);color:#818cf8}
+.badge.run{background:rgba(184,187,38,.16);color:var(--ok)}
+.badge.fin{background:rgba(131,165,152,.18);color:#83a598}
 .badge.sb{background:var(--panel2);color:var(--muted)}
 .row-end{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
 
@@ -143,21 +144,20 @@ th{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.5p
 #hl{pointer-events:none;color:var(--text);z-index:1}
 #code{background:transparent;color:transparent;caret-color:var(--accent2);
   resize:none;outline:none;z-index:2}
-#code::selection{background:rgba(168,85,247,.3)}
-/* syntax colors */
-.tok-cmd{color:#c084fc;font-weight:600}
-.tok-flow{color:#f472b6;font-weight:600}
-.tok-custom{color:#38bdf8;font-weight:600}
-.tok-str{color:#86efac}
-.tok-num{color:#fbbf24}
-.tok-rem{color:#6b7280;font-style:italic}
+#code::selection{background:rgba(254,128,25,.28)}
+/* syntax colors (Gruvbox) */
+.tok-cmd{color:#d3869b;font-weight:600}
+.tok-flow{color:#fb4934;font-weight:600}
+.tok-custom{color:#83a598;font-weight:600}
+.tok-str{color:#b8bb26}
+.tok-num{color:#fabd2f}
+.tok-rem{color:#928374;font-style:italic}
 /* Code surfaces (#hl editor, examples, log, gutter) stay DARK in both
-   themes (IDE convention) - so their text must ALWAYS be light. The bug:
-   light theme inherited dark body text onto the dark editor background. */
+   themes (IDE convention) - so their text must ALWAYS be light. */
 [data-theme="light"] #hl,
 [data-theme="light"] pre.example,
 [data-theme="light"] #logBox,
-[data-theme="light"] #gutter{color:#c9c9dd}
+[data-theme="light"] #gutter{color:#ebdbb2}
 @media(max-width:760px){
   .key{min-width:26px;height:30px;font-size:10px}
   .kbrow{overflow-x:auto;justify-content:flex-start}
@@ -183,7 +183,7 @@ th{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.5p
 .frow td{padding:9px 10px}
 .frow svg{width:16px;height:16px;vertical-align:-3px;margin-right:8px}
 .f-dir svg{color:var(--warn)} .f-ds svg{color:var(--accent)}
-.f-file svg{color:var(--muted)} .f-img svg{color:#38bdf8}
+.f-file svg{color:var(--muted)} .f-img svg{color:#83a598}
 .f-actions a{margin:0 2px;font-size:12.5px}
 
 /* ---- Live Control ---- */
@@ -230,8 +230,8 @@ details.refitem summary:hover{background:var(--panel2)}
 .refbody p{font-size:13px;color:var(--muted)}
 pre.example{background:var(--code-bg);border:1px solid var(--border);border-radius:8px;
   padding:12px;font-family:'Cascadia Code','Courier New',monospace;font-size:12.5px;
-  overflow-x:auto;margin:8px 0 0;color:#86efac}
-[data-theme="light"] pre.example{color:#86efac}
+  overflow-x:auto;margin:8px 0 0;color:#b8bb26}
+[data-theme="light"] pre.example{color:#b8bb26}
 .refgroup{margin:18px 0 8px;font-size:12px;font-weight:700;color:var(--accent);
   text-transform:uppercase;letter-spacing:.8px}
 
@@ -251,20 +251,20 @@ pre.example{background:var(--code-bg);border:1px solid var(--border);border-radi
 .login-card h2{font-size:18px;margin-bottom:4px}
 .login-card p{font-size:13px;margin-top:0}
 
-/* Accents: glowing brand + green terminal highlights */
+/* Accents: Gruvbox warm glow + orange highlights */
 #brand .bname{text-shadow:var(--glow)}
-#brand svg{filter:drop-shadow(0 0 6px rgba(0,230,118,.5))}
+#brand svg{filter:drop-shadow(0 0 6px rgba(254,128,25,.45))}
 button.primary,.btn.primary{box-shadow:none}
-button.primary:hover{box-shadow:0 0 8px rgba(0,230,118,.35)}
+button.primary:hover{box-shadow:0 0 8px rgba(254,128,25,.35)}
 [data-theme="light"] #brand .bname{text-shadow:none}
 [data-theme="light"] #brand svg{filter:none}
 
 /* ---- IR remote & Display/Media ---- */
 .ir-pad{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;max-width:300px;margin:10px auto}
 .ir-pad button{padding:11px 6px;font-weight:600;font-size:12.5px}
-.ir-pad button.ir-pwr{background:#dc2626;color:#fff;border-color:#dc2626}
-.ir-pad button.ir-pwr:hover{background:#ef4444}
-.ir-pad button.ir-ok{background:var(--accent);color:#000;border-color:var(--accent)}
+.ir-pad button.ir-pwr{background:#cc241d;color:#fbf1c7;border-color:#cc241d}
+.ir-pad button.ir-pwr:hover{background:#fb4934}
+.ir-pad button.ir-ok{background:var(--accent);color:#1d2021;border-color:var(--accent)}
 .ir-num{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;max-width:240px;margin:8px auto}
 .ir-num button{padding:8px 4px;font-family:monospace;font-weight:700}
 .rot-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin:10px 0}

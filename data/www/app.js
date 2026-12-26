@@ -1674,8 +1674,8 @@ function displayView(){
       <p class="desc">Draw custom text on the built-in 160×80 ST7735 screen.</p>
       <label>Text<input id="scrTxt" placeholder="Hello LilyStrike"></label>
       <div style="display:flex;gap:12px;align-items:center;margin-bottom:10px">
-        <label style="margin:0">Text <input type="color" id="scrFg" value="#00e676" style="width:44px;height:30px;padding:2px"></label>
-        <label style="margin:0">BG <input type="color" id="scrBg" value="#000000" style="width:44px;height:30px;padding:2px"></label>
+        <label style="margin:0">Text <input type="color" id="scrFg" value="#fe8019" style="width:44px;height:30px;padding:2px"></label>
+        <label style="margin:0">BG <input type="color" id="scrBg" value="#282828" style="width:44px;height:30px;padding:2px"></label>
       </div>
       <button class="small primary" onclick="scrSendText()">Show Text</button>
     </div>
