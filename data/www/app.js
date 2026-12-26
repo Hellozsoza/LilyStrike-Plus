@@ -731,22 +731,22 @@ function controlView(){
   for(const row of KEY_ROWS){
     kbHtml+='<div class="kbrow">';
     for(const k of row){
-      const wide=(k.length>1)?` style="min-width:${k==="SPACE"?110:48}px;font-size:10px"`:"";
-      kbHtml+=`<button class="key" data-key="${esc(k)}"${wide}>${k==="SPACE"?"":k}</button>`;
+      const cls = k==="SPACE" ? "key k-space" : (k.length>1 ? "key k-wide" : "key");
+      kbHtml+=`<button class="${cls}" data-key="${esc(k)}">${k==="SPACE"?"SPACE":k}</button>`;
     }
     kbHtml+='</div>';
   }
   view.innerHTML=`<div class="panel"><h2>${icon("keyboard")} Live Control</h2>
    <p class="muted">Control the host computer directly. Modifier buttons are sticky.</p>
    <div class="live-wrap">
-    <div class="live-sec" style="flex:1.4;min-width:0">
+    <div class="live-sec live-kbd" style="flex:1.4;min-width:0">
       <h3 style="font-size:13px;color:var(--muted)">KEYBOARD</h3>
-      <div style="display:flex;gap:4px;justify-content:center;margin-bottom:6px" id="mods">
-        ${MOD_NAMES.map(m=>`<button class="key mod" data-mod="${m}" style="min-width:52px">${m}</button>`).join("")}
+      <div class="mod-row" id="mods">
+        ${MOD_NAMES.map(m=>`<button class="key mod" data-mod="${m}">${m}</button>`).join("")}
       </div>
       <div id="kbd">${kbHtml}</div>
     </div>
-    <div class="live-sec" style="flex:1;min-width:250px">
+    <div class="live-sec live-ptr" style="flex:1;min-width:250px">
       <h3 style="font-size:13px;color:var(--muted)">HOST LOCK KEYS</h3>
       <div class="lockbox" id="lockKeys" style="margin-bottom:14px">(no reports yet)</div>
       <h3 style="font-size:13px;color:var(--muted)">POINTER</h3>
@@ -1373,6 +1373,20 @@ function settingsView(){
       <input id="hostname" placeholder="lilystrike"></label>
     <label><input type="checkbox" id="wifiHidden" style="width:auto"> Hidden SSID — won't broadcast; join manually</label>
   </div>
+  <div class="setcard"><h3>${icon("wifi")} WiFi Network (LAN)</h3>
+    <p class="desc">Join a WiFi network so the Web UI is hosted on your LAN. Runs in simultaneous AP+STA mode so the hotspot stays active as a fallback if the LAN is unavailable.</p>
+    <div id="lanStatus" class="muted" style="font-size:12.5px;margin-bottom:10px">Checking LAN status...</div>
+    <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap">
+      <button class="small" id="lanScanBtn" onclick="scanLanWifi()">Scan Networks</button>
+      <select id="lanScanList" style="flex:1;min-width:160px;display:none" onchange="pickLanWifi()"></select>
+    </div>
+    <label>Network SSID<input id="lanSsid" placeholder="Select scanned network or type SSID"></label>
+    <label>WiFi Password<input id="lanPass" type="password" autocomplete="new-password" placeholder="Leave blank for open network or saved password" onkeydown="if(event.key==='Enter')connectLanWifi()"></label>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
+      <button class="small primary" id="lanConnBtn" onclick="connectLanWifi()">Connect &amp; Save</button>
+      <button class="small danger" id="lanDiscBtn" onclick="disconnectLanWifi(true)">Disconnect &amp; Forget</button>
+    </div>
+  </div>
   <div class="setcard"><h3>${icon("gauge")} Login Credentials</h3>
     <p class="desc">Web interface login. Leave a box empty to keep the current value.</p>
     <label>Username<input id="user"></label>
@@ -1540,7 +1554,98 @@ async function loadSettingsState(){
     $("#thumbMode").value=String(m.thumb);
     $("#usbStorage").checked=!!m.storage;
   }).catch(()=>{});
+  loadLanWifiStatus();
   loadSpoof();
+}
+
+async function loadLanWifiStatus(){
+  const el=$("#lanStatus"); if(!el) return;
+  try{
+    const w=await api("/api/wifi/status");
+    const ssidIn=$("#lanSsid");
+    if(ssidIn && !ssidIn.value && w.savedSsid) ssidIn.value=w.savedSsid;
+    if(w.connected){
+      const url=`http://${w.ip}/`;
+      const mdns=`http://${w.hostname||"lilystrike"}.local/`;
+      el.innerHTML=`<span class="ok">● Connected to <b>${esc(w.ssid)}</b></span> (${w.rssi} dBm)<br>`+
+        `LAN Web UI: <a href="${esc(url)}" target="_blank" class="mono">${esc(url)}</a> &middot; `+
+        `<a href="${esc(mdns)}" target="_blank" class="mono">${esc(mdns)}</a>`;
+    } else if(w.enabled && w.savedSsid){
+      el.innerHTML=`<span style="color:var(--warn)">● Not connected</span> (auto-connecting to <b>${esc(w.savedSsid)}</b>; hotspot active at <span class="mono">${esc(w.apIp||"192.168.4.1")}</span>)`;
+    } else {
+      el.innerHTML=`<span class="muted">Not connected (AP only at <span class="mono">${esc(w.apIp||"192.168.4.1")}</span>)</span>`;
+    }
+  }catch(e){ el.textContent="Unable to read WiFi status"; }
+}
+
+async function scanLanWifi(){
+  const btn=$("#lanScanBtn"), sel=$("#lanScanList");
+  if(btn){ btn.disabled=true; btn.textContent="Scanning..."; }
+  try{
+    const nets=await api("/api/wifiscan");
+    const seen=new Set();
+    const list=(nets||[])
+      .filter(n=>n.ssid && !n.hidden && n.ssid!=="(hidden)")
+      .sort((a,b)=>(b.rssi||-99)-(a.rssi||-99))
+      .filter(n=>{ if(seen.has(n.ssid)) return false; seen.add(n.ssid); return true; });
+    if(!list.length){
+      toast("No WiFi networks found","err");
+      if(sel) sel.style.display="none";
+    } else if(sel){
+      sel.innerHTML=`<option value="">— Select network (${list.length} found) —</option>`+
+        list.map(n=>`<option value="${esc(n.ssid)}">${esc(n.ssid)} (${n.rssi} dBm${n.secure?" · 🔒":" · open"})</option>`).join("");
+      sel.style.display="";
+      toast(`Found ${list.length} WiFi network(s)`);
+    }
+  }catch(e){ toast("WiFi scan failed","err"); }
+  if(btn){ btn.disabled=false; btn.textContent="Scan Networks"; }
+}
+
+function pickLanWifi(){
+  const sel=$("#lanScanList"), ssidIn=$("#lanSsid");
+  if(sel && ssidIn && sel.value) ssidIn.value=sel.value;
+}
+
+async function connectLanWifi(){
+  const ssid=($("#lanSsid")?.value||"").trim();
+  const pass=$("#lanPass")?.value||"";
+  if(!ssid) return toast("Enter or select a WiFi SSID first","err");
+  const btn=$("#lanConnBtn"), st=$("#lanStatus");
+  if(btn){ btn.disabled=true; btn.textContent="Connecting..."; }
+  if(st) st.innerHTML=`<span style="color:var(--warn)">Connecting to <b>${esc(ssid)}</b>...</span>`;
+  try{
+    await jpost("/api/wifi/connect",{ssid,pass});
+    let ok=false;
+    for(let i=0;i<15;i++){
+      await new Promise(r=>setTimeout(r,1000));
+      try{
+        const w=await api("/api/wifi/status");
+        if(w.connected && w.ip){
+          ok=true;
+          await loadLanWifiStatus();
+          toast(`Connected to ${w.ssid} (${w.ip})`);
+          break;
+        }
+      }catch(_){}
+    }
+    if(!ok){
+      await loadLanWifiStatus();
+      toast("Still connecting / failed — hotspot remains active","err");
+    }
+  }catch(e){
+    toast("Connect request failed","err");
+    await loadLanWifiStatus();
+  }
+  if(btn){ btn.disabled=false; btn.textContent="Connect & Save"; }
+}
+
+async function disconnectLanWifi(forget){
+  try{
+    await jpost("/api/wifi/disconnect",{forget:!!forget});
+    if(forget){ if($("#lanSsid")) $("#lanSsid").value=""; if($("#lanPass")) $("#lanPass").value=""; }
+    await loadLanWifiStatus();
+    toast(forget?"Disconnected and forgot LAN WiFi":"Disconnected from LAN WiFi");
+  }catch(e){ toast("Disconnect failed","err"); }
 }
 // Per-group saves: only the group the user touched is sent + toasted.
 let _lastSys = {};
@@ -2022,21 +2127,75 @@ async function mediaRefresh(){
     </div>`).join("");
   }catch(e){ toast("Could not load media list","err"); }
 }
-function mediaUpload(){
+async function optimizeMediaImage(f){
+  // Keep GIFs untouched so animated frames are preserved.
+  if(/\.gif$/i.test(f.name)) return {blob:f, name:f.name, note:""};
+  return new Promise(resolve=>{
+    const url=URL.createObjectURL(f);
+    const img=new Image();
+    img.onload=()=>{
+      URL.revokeObjectURL(url);
+      const w=img.naturalWidth, h=img.naturalHeight;
+      // Already fits the 160x80 screen (landscape or portrait) -> keep as-is
+      const fits=(Math.max(w,h)<=160 && Math.min(w,h)<=80);
+      if(!w || !h || fits) return resolve({blob:f, name:f.name, note:""});
+      // Aspect-preserving scale without cropping
+      const maxW=(w>=h)?160:80, maxH=(w>=h)?80:160;
+      const sc=Math.min(maxW/w, maxH/h);
+      const nw=Math.max(1, Math.round(w*sc));
+      const nh=Math.max(1, Math.round(h*sc));
+      const cv=document.createElement("canvas");
+      cv.width=nw; cv.height=nh;
+      const ctx=cv.getContext("2d");
+      ctx.imageSmoothingEnabled=true;
+      ctx.imageSmoothingQuality="high";
+      ctx.drawImage(img,0,0,nw,nh);
+      // Detect transparency so transparent PNGs keep alpha; opaque images use JPEG for smaller size
+      let hasAlpha=false;
+      if(/\.png$/i.test(f.name)){
+        const d=ctx.getImageData(0,0,nw,nh).data;
+        for(let i=3;i<d.length;i+=4){ if(d[i]<250){ hasAlpha=true; break; } }
+      }
+      const finish=(blob, outName)=>{
+        if(!blob || blob.size>=f.size) return resolve({blob:f, name:f.name, note:""});
+        const note=`Optimized ${w}×${h} (${(f.size/1024).toFixed(1)} KB) → ${nw}×${nh} (${(blob.size/1024).toFixed(1)} KB)`;
+        resolve({blob, name:outName, note});
+      };
+      if(hasAlpha){
+        cv.toBlob(b=>finish(b, f.name), "image/png");
+      }else{
+        // Fill black behind any subtle alpha before JPEG encoding
+        const cv2=document.createElement("canvas");
+        cv2.width=nw; cv2.height=nh;
+        const c2=cv2.getContext("2d");
+        c2.fillStyle="#000"; c2.fillRect(0,0,nw,nh);
+        c2.drawImage(cv,0,0);
+        const outName=f.name.replace(/\.png$/i,".jpg");
+        cv2.toBlob(b=>finish(b, outName), "image/jpeg", 0.84);
+      }
+    };
+    img.onerror=()=>{ URL.revokeObjectURL(url); resolve({blob:f, name:f.name, note:""}); };
+    img.src=url;
+  });
+}
+
+async function mediaUpload(){
   const f=$("#mediaUp").files[0];
   if(!f) return toast("Choose a PNG, JPG, or GIF file first","err");
   if(!/\.(png|jpe?g|gif)$/i.test(f.name)) return toast("Only PNG, JPG, and GIF files are supported","err");
   const btn=$("#mediaUpBtn"), st=$("#mediaUpStat");
-  btn.disabled=true; st.textContent="Uploading 0%...";
+  btn.disabled=true; st.textContent="Optimizing image...";
+  const opt=await optimizeMediaImage(f);
+  st.textContent="Uploading 0%...";
   const xhr=new XMLHttpRequest();
-  xhr.open("POST","/api/media/upload?name="+encodeURIComponent(f.name));
+  xhr.open("POST","/api/media/upload?name="+encodeURIComponent(opt.name));
   xhr.upload.onprogress=e=>{ if(e.lengthComputable) st.textContent=`Uploading ${Math.round(100*e.loaded/e.total)}%...`; };
   xhr.onload=async()=>{
     btn.disabled=false;
     if(xhr.status===200){
       let res={}; try{ res=JSON.parse(xhr.responseText); }catch{}
-      st.textContent="Uploaded "+(res.path||f.name);
-      toast("Image uploaded");
+      st.textContent="Uploaded "+(res.path||opt.name)+(opt.note?" — "+opt.note:"");
+      toast(opt.note||"Image uploaded");
       if($("#mediaAutoShow").checked && res.path) await showMediaFile(res.path);
       mediaRefresh();
     }else{
@@ -2045,7 +2204,7 @@ function mediaUpload(){
     }
   };
   xhr.onerror=()=>{ btn.disabled=false; st.textContent=""; toast("Upload failed","err"); };
-  xhr.send(f);
+  xhr.send(opt.blob);
 }
 
 /* ============================== ROUTER ================================ */
@@ -2058,9 +2217,11 @@ const NAV=[
  ["reference","Reference","book"],["status","Status","gauge"],
  ["settings","Settings","gear"],
 ];
+function toggleMobNav(){ document.body.classList.toggle("nav-open"); }
+function closeMobNav(){ document.body.classList.remove("nav-open"); }
 function buildNav(){
   $("#nav").innerHTML = NAV.map(([h,label,ic])=>
-    `<a href="#${h}" data-h="${h}">${icon(ic)} ${label}</a>`).join("")
+    `<a href="#${h}" data-h="${h}" onclick="closeMobNav()">${icon(ic)} ${label}</a>`).join("")
     // Logout as a proper menu item (was a 12px muted link in the sidebar
     // footer nobody could find).
     + `<div style="height:1px;background:var(--border);margin:10px 10px 4px"></div>`
@@ -2070,6 +2231,9 @@ function route(){
   clearInterval(statusTimer); clearInterval(evilTimer); clearInterval(ctrlTimer); clearInterval(irTimer);
   const h=(location.hash||"#tools").slice(1);
   document.querySelectorAll("#nav a").forEach(a=>a.classList.toggle("active",a.dataset.h===h));
+  const navEntry=NAV.find(([id])=>id===h)||NAV[0];
+  const mt=$("#mobTitle"); if(mt && navEntry) mt.textContent=navEntry[1];
+  closeMobNav();
   if(h==="files")filesView();
   else if(h==="ir")irView();
   else if(h==="display")displayView();

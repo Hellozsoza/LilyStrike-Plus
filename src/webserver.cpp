@@ -1102,6 +1102,76 @@ static void hWifiScan() {
     json(200, out + "]");
 }
 
+// ---- WiFi LAN (Station) connection (AP+STA simultaneous) --------------------
+static volatile bool s_staGotIp = false;
+
+static void hWifiStatus() {
+    requireAuth(); if (!isAuthed()) return;
+    bool conn = (WiFi.status() == WL_CONNECTED);
+    String j = "{";
+    j += "\"enabled\":" + String(cfg.staEnabled ? "true" : "false");
+    j += ",\"savedSsid\":\"" + jesc(cfg.staSSID) + "\"";
+    j += ",\"connected\":" + String(conn ? "true" : "false");
+    j += ",\"ssid\":\"" + jesc(conn ? WiFi.SSID() : String("")) + "\"";
+    j += ",\"ip\":\"" + (conn ? WiFi.localIP().toString() : String("")) + "\"";
+    j += ",\"rssi\":" + String(conn ? WiFi.RSSI() : 0);
+    j += ",\"apIp\":\"" + WiFi.softAPIP().toString() + "\"";
+    j += ",\"hostname\":\"" + jesc(cfg.hostname) + "\"";
+    j += "}";
+    json(200, j);
+}
+
+static void hWifiConnect() {
+    requireAuth(); if (!isAuthed()) return;
+    String body = server.arg("plain"), ssid, pass;
+    if (!extractJsonStr(body, "ssid", ssid) || !ssid.length())
+        return jsonErr(400, "ssid required");
+    bool hasPass = extractJsonStr(body, "pass", pass);
+    // Keep existing saved password if reconnecting to same SSID with blank pass box
+    if (!hasPass || (!pass.length() && ssid == cfg.staSSID && strlen(cfg.staPass))) {
+        if (ssid == cfg.staSSID) pass = cfg.staPass;
+    }
+    strlcpy(cfg.staSSID, ssid.c_str(), sizeof(cfg.staSSID));
+    strlcpy(cfg.staPass, pass.c_str(), sizeof(cfg.staPass));
+    cfg.staEnabled = true;
+    configSaveWiFi();
+    // Also mirror to "sta" NVS namespace for wifiattack/ducky compatibility
+    {
+        Preferences p; p.begin("sta", false);
+        p.putString("ssid", cfg.staSSID);
+        p.putString("pass", cfg.staPass);
+        p.end();
+    }
+    // Simultaneous AP+STA: hotspot stays up while joining the LAN network
+    WiFi.mode(WIFI_AP_STA);
+    WiFi.setHostname(cfg.hostname);
+    WiFi.setAutoReconnect(true);
+    WiFi.disconnect(false);
+    if (strlen(cfg.staPass)) WiFi.begin(cfg.staSSID, cfg.staPass);
+    else                     WiFi.begin(cfg.staSSID);
+    logLine(String("wifi: connecting to LAN \"") + cfg.staSSID + "\" (AP stays active)");
+    json(202, "{\"ok\":true,\"connecting\":true,\"ssid\":\"" + jesc(cfg.staSSID) + "\"}");
+}
+
+static void hWifiDisconnect() {
+    requireAuth(); if (!isAuthed()) return;
+    String body = server.arg("plain");
+    bool forget = (body.indexOf("\"forget\":true") >= 0);
+    cfg.staEnabled = false;
+    if (forget) {
+        cfg.staSSID[0] = '\0';
+        cfg.staPass[0] = '\0';
+    }
+    configSaveWiFi();
+    WiFi.setAutoReconnect(false);
+    WiFi.disconnect(false);
+    WiFi.mode(WIFI_AP);
+    logLine(forget ? "wifi: disconnected and forgot LAN network (AP only)"
+                   : "wifi: disconnected from LAN (AP only)");
+    wsPushStatus();
+    json(200, "{\"ok\":true}");
+}
+
 // ---- Script metadata (description + keyboard layout) --------------------------
 static void hScriptMetaGet() {
     requireAuth(); if (!isAuthed()) return;
@@ -1576,6 +1646,8 @@ static void hSettingsGet() {
         ",\"bootBtnScript\":\"" + String(cfg.bootBtnScript) + "\"" +
         ",\"autoDetectOS\":" + String(cfg.autoDetectOS ? "true" : "false") +
         ",\"wifiHidden\":" + String(cfg.wifiHidden ? "true" : "false") +
+        ",\"staEnabled\":" + String(cfg.staEnabled ? "true" : "false") +
+        ",\"staSSID\":\"" + jesc(cfg.staSSID) + "\"" +
         ",\"mcpEnabled\":" + String(mcp::enabled() ? "true" : "false") +
         ",\"mcpToken\":\"" + mcp::token() + "\"" +
         ",\"tempOff\":" + String(cfg.ifaceTempOff ? "true" : "false") +
@@ -1657,7 +1729,12 @@ bool begin() {
         logLine("iface temp-disabled; press BOOT to re-enable");
         return false;
     }
-    WiFi.mode(WIFI_AP);
+    WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t) {
+        s_staGotIp = true;
+    }, ARDUINO_EVENT_WIFI_STA_GOT_IP);
+
+    bool wantSta = cfg.staEnabled && strlen(cfg.staSSID) > 0;
+    WiFi.mode(wantSta ? WIFI_AP_STA : WIFI_AP);
     // Hostname: helps users find the device without knowing the IP; also
     // registers <hostname>.local via mDNS on any network the device joins.
     WiFi.setHostname(cfg.hostname);
@@ -1668,6 +1745,12 @@ bool begin() {
     // (single radio) - that is expected and handled by auto-reconnect.
     WiFi.softAP(cfg.wifiSSID, strlen(cfg.wifiPass) >= 8 ? cfg.wifiPass : "dongle1234",
                 6, cfg.wifiHidden ? 1 : 0);
+    if (wantSta) {
+        WiFi.setAutoReconnect(true);
+        if (strlen(cfg.staPass)) WiFi.begin(cfg.staSSID, cfg.staPass);
+        else                     WiFi.begin(cfg.staSSID);
+        logLine(String("wifi: connecting to LAN \"") + cfg.staSSID + "\" (AP also active)");
+    }
     // mDNS on AP-only: the responder must be told about the softAP interface
     // explicitly, otherwise .local never resolves (STA-only default).
     MDNS.begin(cfg.hostname);
@@ -1731,6 +1814,14 @@ void handle() {
         s_otaReboot = false;
         delay(500);
         ESP.restart();
+    }
+    if (s_staGotIp) {           // LAN WiFi connected (AP+STA)
+        s_staGotIp = false;
+        logLine(String("wifi: LAN connected to \"") + WiFi.SSID() + "\" at http://" +
+                WiFi.localIP().toString() + " (or http://" + cfg.hostname + ".local)");
+        configTime(0, 0, "pool.ntp.org", "time.nist.gov");
+        tunnel::loadAndMaybeStart();
+        wsPushStatus();
     }
     if (s_wsPushOnConnect) {
         s_wsPushOnConnect = false;
@@ -1848,6 +1939,9 @@ void setupRoutes() {
         json(200, out + "]}");
     });
     server.on("/api/wifiscan", HTTP_GET, hWifiScan);
+    server.on("/api/wifi/status", HTTP_GET, hWifiStatus);
+    server.on("/api/wifi/connect", HTTP_POST, hWifiConnect);
+    server.on("/api/wifi/disconnect", HTTP_POST, hWifiDisconnect);
     server.on("/api/sys", HTTP_GET, hSysGet);
     server.on("/api/sys", HTTP_POST, hSysSet);
     server.on("/api/eula", HTTP_GET, hEulaGet);

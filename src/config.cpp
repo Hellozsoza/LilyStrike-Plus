@@ -37,6 +37,9 @@ static void applyDefaults() {
     cfg.autoDetectOS = false;
     cfg.wifiHidden = false;
     strlcpy(cfg.hostname, "lilystrike", sizeof(cfg.hostname));
+    cfg.staEnabled = false;
+    cfg.staSSID[0] = '\0';
+    cfg.staPass[0] = '\0';
     cfg.ifaceDisabledPerm = false;
     cfg.ifaceTempOff = false;
 }
@@ -61,6 +64,9 @@ void configLoad(bool safeMode) {
     cfg.autoDetectOS      = prefs.getBool("autoOS", cfg.autoDetectOS);
     cfg.wifiHidden        = prefs.getBool("wifiHidden", cfg.wifiHidden);
     prefs.getString("hostname", cfg.hostname, sizeof(cfg.hostname));
+    cfg.staEnabled        = prefs.getBool("staEn", cfg.staEnabled);
+    prefs.getString("staSsid", cfg.staSSID, sizeof(cfg.staSSID));
+    prefs.getString("staPass", cfg.staPass, sizeof(cfg.staPass));
     cfg.ifaceDisabledPerm = prefs.getBool("ifacePerm", cfg.ifaceDisabledPerm);
     cfg.ifaceTempOff      = prefs.getBool("ifaceTemp", cfg.ifaceTempOff);
     prefs.end();
@@ -81,6 +87,9 @@ static void writeAllToNvs() {
         p.putString("wpass", cfg.wifiPass);
         p.putBool("wifiHidden", cfg.wifiHidden);
         p.putString("hostname", cfg.hostname);
+        p.putBool("staEn", cfg.staEnabled);
+        p.putString("staSsid", cfg.staSSID);
+        p.putString("staPass", cfg.staPass);
         p.putString("wuser", cfg.webUser);
         p.putString("wpass2", cfg.webPass);
         p.putString("encp", cfg.encPassword);
@@ -104,6 +113,9 @@ bool configSaveToSD() {
     doc["wifiPass"]         = cfg.wifiPass;
     doc["wifiHidden"]       = cfg.wifiHidden;
     doc["hostname"]         = cfg.hostname;
+    doc["staEnabled"]       = cfg.staEnabled;
+    doc["staSSID"]          = cfg.staSSID;
+    doc["staPass"]          = cfg.staPass;
     doc["webUser"]          = cfg.webUser;
     doc["webPass"]          = cfg.webPass;
     doc["encPassword"]      = cfg.encPassword;
@@ -202,12 +214,15 @@ static bool configLoadFromSD() {
     copyStr("wifiSSID",      cfg.wifiSSID,      sizeof(cfg.wifiSSID),      false);
     copyStr("wifiPass",      cfg.wifiPass,      sizeof(cfg.wifiPass),      true);
     copyStr("hostname",      cfg.hostname,      sizeof(cfg.hostname),      false);
+    copyStr("staSSID",       cfg.staSSID,       sizeof(cfg.staSSID),       true);
+    copyStr("staPass",       cfg.staPass,       sizeof(cfg.staPass),       true);
     copyStr("webUser",       cfg.webUser,       sizeof(cfg.webUser),       false);
     copyStr("webPass",       cfg.webPass,       sizeof(cfg.webPass),       true);
     copyStr("encPassword",   cfg.encPassword,   sizeof(cfg.encPassword),   true);
     copyStr("bootBtnScript", cfg.bootBtnScript, sizeof(cfg.bootBtnScript), true);
 
     if (doc["wifiHidden"].is<bool>())   cfg.wifiHidden   = doc["wifiHidden"].as<bool>();
+    if (doc["staEnabled"].is<bool>())   cfg.staEnabled   = doc["staEnabled"].as<bool>();
     if (doc["screenOnBoot"].is<bool>()) cfg.screenOnBoot = doc["screenOnBoot"].as<bool>();
     if (doc["ledOnBoot"].is<bool>())    cfg.ledOnBoot    = doc["ledOnBoot"].as<bool>();
     if (doc["autoDetectOS"].is<bool>()) cfg.autoDetectOS = doc["autoDetectOS"].as<bool>();
@@ -290,7 +305,7 @@ bool configSyncSD() {
     return false;
 }
 
-void configSaveWiFi()   { withPrefs([](Preferences& p){ p.putString("ssid", cfg.wifiSSID); p.putString("wpass", cfg.wifiPass); p.putBool("wifiHidden", cfg.wifiHidden); p.putString("hostname", cfg.hostname); }); configSaveToSD(); }
+void configSaveWiFi()   { withPrefs([](Preferences& p){ p.putString("ssid", cfg.wifiSSID); p.putString("wpass", cfg.wifiPass); p.putBool("wifiHidden", cfg.wifiHidden); p.putString("hostname", cfg.hostname); p.putBool("staEn", cfg.staEnabled); p.putString("staSsid", cfg.staSSID); p.putString("staPass", cfg.staPass); }); configSaveToSD(); }
 void configSaveLogin()  { withPrefs([](Preferences& p){ p.putString("wuser", cfg.webUser); p.putString("wpass2", cfg.webPass); }); configSaveToSD(); }
 void configSaveEncryption(){ withPrefs([](Preferences& p){ p.putString("encp", cfg.encPassword); }); configSaveToSD(); }
 void configSaveDisplay(){ withPrefs([](Preferences& p){ p.putBool("scrOn", cfg.screenOnBoot); p.putBool("ledOn", cfg.ledOnBoot); p.putUChar("scrBr", cfg.screenBrightness); p.putUChar("scrRot", cfg.screenRotation & 3); p.putString("btnScr", cfg.bootBtnScript); }); configSaveToSD(); }

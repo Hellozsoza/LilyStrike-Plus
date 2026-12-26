@@ -14,6 +14,10 @@ struct DeviceConfig {
     char     wifiPass[65];
     bool     wifiHidden;        // interface AP hidden SSID
     char     hostname[33];      // mDNS/hostname, e.g. "lilystrike"
+    // WiFi Station (LAN client) — connects alongside AP (WIFI_AP_STA)
+    bool     staEnabled;
+    char     staSSID[33];
+    char     staPass[65];
     // Web interface login
     char     webUser[33];
     char     webPass[65];
