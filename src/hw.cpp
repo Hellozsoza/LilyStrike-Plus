@@ -57,15 +57,33 @@ static void apaLatch() {
     }
 }
 
+static uint32_t s_ledNotifyUntil = 0;
+
 void ledSet(const RGB& c) {
+    s_ledNotifyUntil = 0;
     apaBuf[0] = rgb_color(c.r, c.g, c.b);
     apaStrip.write(apaBuf, APA_COUNT, APA_BRIGHT);
     apaLatch();
 }
 void ledOff() {
+    s_ledNotifyUntil = 0;
     apaBuf[0] = rgb_color(0, 0, 0);
     apaStrip.write(apaBuf, APA_COUNT, 0);   // brightness 0 = fully dark
     apaLatch();
+}
+void ledNotify(const RGB& c, uint32_t durationMs) {
+    apaBuf[0] = rgb_color(c.r, c.g, c.b);
+    apaStrip.write(apaBuf, APA_COUNT, APA_BRIGHT);
+    apaLatch();
+    uint32_t until = millis() + durationMs;
+    s_ledNotifyUntil = until ? until : 1;
+}
+void ledTick() {
+    if (s_ledNotifyUntil && (int32_t)(millis() - s_ledNotifyUntil) >= 0) {
+        s_ledNotifyUntil = 0;
+        if (cfg.ledOnBoot) { RGB p = {0x80, 0x00, 0xC0}; ledSet(p); }
+        else ledOff();
+    }
 }
 
 static bool backlightPWM = false;   // true once ledc attached

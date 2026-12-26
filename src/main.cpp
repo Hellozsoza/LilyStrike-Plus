@@ -196,19 +196,13 @@ void loop() {
     web::handle();
     evilap::handle();
     // Hotspot client connect indicator: 1.5 s solid teal LED (non-blocking)
-    static uint32_t s_apTealUntil = 0;
     if (s_apClientJoined) {
         s_apClientJoined = false;
         const RGB apTeal = {0x00, 0xD0, 0xB0};
-        hw::ledSet(apTeal);
-        s_apTealUntil = millis() + 1500;
+        hw::ledNotify(apTeal, 1500);
         logLine("wifi: new hotspot client connected");
     }
-    if (s_apTealUntil && (int32_t)(millis() - s_apTealUntil) >= 0) {
-        s_apTealUntil = 0;
-        if (cfg.ledOnBoot) { RGB p = {0x80, 0x00, 0xC0}; hw::ledSet(p); }
-        else hw::ledOff();
-    }
+    hw::ledTick();
     // EvilAP kill switch: hold BOOT ~1.5s while the portal is running.
     static uint32_t evilBtnAt = 0;
     if (evilap::running() && digitalRead(PIN_BTN_BOOT) == LOW) {

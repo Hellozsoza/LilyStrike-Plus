@@ -946,8 +946,12 @@ RunResult run(const String& scriptText, const String& name) {
             logLine("[script:" + name + "] CONNECT_AP '" + ssid + "' " +
                     (ok ? "connected "+WiFi.localIP().toString() : "FAILED"));
             if (ok) {
-                // Persist station credentials: restoreWifi() re-establishes
-                // the STA link after radio attacks tear it down.
+                // Persist station credentials (both config NVS+SD and "sta" NVS)
+                // so the dongle always auto-reconnects to the last connected AP.
+                strlcpy(cfg.staSSID, ssid.c_str(), sizeof(cfg.staSSID));
+                strlcpy(cfg.staPass, pass.c_str(), sizeof(cfg.staPass));
+                cfg.staEnabled = true;
+                configSaveWiFi();
                 {
                     Preferences p; p.begin("sta", false);
                     p.putString("ssid", ssid);
@@ -974,6 +978,10 @@ RunResult run(const String& scriptText, const String& name) {
             bool erase = mode.startsWith("erase");
             WiFi.disconnect(false, erase);
             if (erase) {
+                cfg.staEnabled = false;
+                cfg.staSSID[0] = '\0';
+                cfg.staPass[0] = '\0';
+                configSaveWiFi();
                 Preferences p; p.begin("sta", false);
                 p.clear();
                 p.end();

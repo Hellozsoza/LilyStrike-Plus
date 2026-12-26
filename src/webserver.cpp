@@ -1104,6 +1104,7 @@ static void hWifiScan() {
 
 // ---- WiFi LAN (Station) connection (AP+STA simultaneous) --------------------
 static volatile bool s_staGotIp = false;
+static uint32_t s_lastStaRetry = 0;
 
 static void hWifiStatus() {
     requireAuth(); if (!isAuthed()) return;
@@ -1144,9 +1145,11 @@ static void hWifiConnect() {
     }
     // Simultaneous AP+STA: hotspot stays up while joining the LAN network
     WiFi.mode(WIFI_AP_STA);
+    WiFi.setSleep(WIFI_PS_NONE);
     WiFi.setHostname(cfg.hostname);
     WiFi.setAutoReconnect(true);
     WiFi.disconnect(false);
+    s_lastStaRetry = millis();
     if (strlen(cfg.staPass)) WiFi.begin(cfg.staSSID, cfg.staPass);
     else                     WiFi.begin(cfg.staSSID);
     logLine(String("wifi: connecting to LAN \"") + cfg.staSSID + "\" (AP stays active)");
@@ -1746,7 +1749,9 @@ bool begin() {
     WiFi.softAP(cfg.wifiSSID, strlen(cfg.wifiPass) >= 8 ? cfg.wifiPass : "dongle1234",
                 6, cfg.wifiHidden ? 1 : 0);
     if (wantSta) {
+        WiFi.setSleep(WIFI_PS_NONE);
         WiFi.setAutoReconnect(true);
+        s_lastStaRetry = millis();
         if (strlen(cfg.staPass)) WiFi.begin(cfg.staSSID, cfg.staPass);
         else                     WiFi.begin(cfg.staSSID);
         logLine(String("wifi: connecting to LAN \"") + cfg.staSSID + "\" (AP also active)");
@@ -1817,11 +1822,48 @@ void handle() {
     }
     if (s_staGotIp) {           // LAN WiFi connected (AP+STA)
         s_staGotIp = false;
-        logLine(String("wifi: LAN connected to \"") + WiFi.SSID() + "\" at http://" +
-                WiFi.localIP().toString() + " (or http://" + cfg.hostname + ".local)");
+        String connSsid = WiFi.SSID();
+        String ipStr    = WiFi.localIP().toString();
+        // Ensure the last connected WiFi network is always persisted (NVS + SD)
+        // so the dongle keeps reconnecting to it on future boots / drops.
+        if (connSsid.length()) {
+            String connPass = WiFi.psk();
+            if (!cfg.staEnabled || connSsid != cfg.staSSID ||
+                (connPass.length() && connPass != cfg.staPass)) {
+                strlcpy(cfg.staSSID, connSsid.c_str(), sizeof(cfg.staSSID));
+                if (connPass.length()) strlcpy(cfg.staPass, connPass.c_str(), sizeof(cfg.staPass));
+                cfg.staEnabled = true;
+                configSaveWiFi();
+                Preferences p; p.begin("sta", false);
+                p.putString("ssid", cfg.staSSID);
+                p.putString("pass", cfg.staPass);
+                p.end();
+            }
+        }
+        // AP-connected indicator: 1.5 s solid orange LED + show LAN IP on screen
+        const RGB staOrange = {0xFF, 0x48, 0x00};
+        hw::ledNotify(staOrange, 1500);
+        hw::screenOn();
+        hw::screenText(ipStr);
+        logLine(String("wifi: LAN connected to \"") + connSsid + "\" at http://" +
+                ipStr + " (or http://" + cfg.hostname + ".local)");
         configTime(0, 0, "pool.ntp.org", "time.nist.gov");
         tunnel::loadAndMaybeStart();
         wsPushStatus();
+    }
+    // Keep retrying the saved WiFi network automatically whenever disconnected
+    // (covers router power-cycles, out-of-range recovery, and post-scan drops)
+    if (cfg.staEnabled && strlen(cfg.staSSID) > 0 && WiFi.status() != WL_CONNECTED &&
+        !evilap::running() && !evilap::karmaProbing() && !wifiattack::busy()) {
+        if (millis() - s_lastStaRetry >= 15000) {
+            s_lastStaRetry = millis();
+            WiFi.mode(WIFI_AP_STA);
+            WiFi.setSleep(WIFI_PS_NONE);
+            WiFi.setAutoReconnect(true);
+            if (strlen(cfg.staPass)) WiFi.begin(cfg.staSSID, cfg.staPass);
+            else                     WiFi.begin(cfg.staSSID);
+            logLine(String("wifi: retrying saved LAN \"") + cfg.staSSID + "\"");
+        }
     }
     if (s_wsPushOnConnect) {
         s_wsPushOnConnect = false;

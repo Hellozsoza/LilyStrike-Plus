@@ -20,6 +20,8 @@ bool initAll();
 // produced no visible frame updates on this hardware.)
 void ledSet(const RGB& c);          // set + show
 void ledOff();
+void ledNotify(const RGB& c, uint32_t durationMs);  // non-blocking timed LED flash
+void ledTick();                     // call from loop() to expire timed LED flash
 
 // ---- Screen ---------------------------------------------------------------
 void screenOn();                    // backlight on
