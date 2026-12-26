@@ -44,6 +44,10 @@ bool buttonPressed();
 // Blocking wait with timeout (ms). Returns false if timed out. Used by
 // WAIT_BUTTON custom command (step 2) and temp-UI re-enable.
 bool buttonWait(uint32_t timeoutMs);
+// True while a script's WAIT_BUTTON is actively waiting for the BOOT button.
+bool buttonWaiting();
+// True briefly after WAIT_BUTTON consumes a press so loop() won't double-fire.
+bool buttonConsumedRecently();
 
 // ---- SD helpers -----------------------------------------------------------
 bool sdMount();                     // true if /sd is usable

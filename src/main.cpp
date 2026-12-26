@@ -182,10 +182,14 @@ void loop() {
     scheduler::handle();
 
     // ---- BOOT button -------------------------------------------------------
-    // If the interface was temporarily disabled, holding BOOT re-enables it
-    // until next reboot. Otherwise a short press toggles the screen.
+    // - Hold >1.5 s while interface is temp-disabled: re-enable UI.
+    // - Short press (50..1200 ms): does nothing by default; if cfg.bootBtnScript
+    //   is configured, launches that script UNLESS a script is actively waiting
+    //   for WAIT_BUTTON (or already running).
     static uint32_t btnDownAt = 0;
-    if (digitalRead(PIN_BTN_BOOT) == LOW) {
+    if (hw::buttonWaiting() || hw::buttonConsumedRecently()) {
+        btnDownAt = 0;
+    } else if (digitalRead(PIN_BTN_BOOT) == LOW) {
         if (!btnDownAt) btnDownAt = millis();
         else if (millis() - btnDownAt > 1500 && cfg.ifaceTempOff) {
             cfg.ifaceTempOff = false;              // re-enable just this boot
@@ -193,13 +197,28 @@ void loop() {
             logLine("btn: interface re-enabled");
             btnDownAt = 0xFFFFFFFF - 2000;         // don't retrigger
         }
-    } else if (btnDownAt && btnDownAt != 0xFFFFFFF5 && millis() - btnDownAt > 50) {
-        // short press: toggle screen backlight (quick stealth control)
-        static bool scrOn = false;
-        scrOn = !scrOn;
-        if (scrOn) hw::screenOn(); else hw::screenOff();
+    } else if (btnDownAt && btnDownAt != 0xFFFFFFFF - 2000) {
+        uint32_t held = millis() - btnDownAt;
         btnDownAt = 0;
-    } else if (digitalRead(PIN_BTN_BOOT) == HIGH) btnDownAt = 0;
+        if (held >= 50 && held <= 1200 && cfg.bootBtnScript[0] != '\0' && !ducky::isRunning()) {
+            String sname = String(cfg.bootBtnScript);
+            String stext;
+            if (hw::sdMount() && decryptFromFile(("/scripts/" + sname).c_str(), stext) && stext.length()) {
+                logLine("btn: running script " + sname);
+                auto* p = new std::pair<String,String>(stext, sname);
+                xTaskCreatePinnedToCore([](void* pv){
+                    auto* pr = (std::pair<String,String>*)pv;
+                    ducky::run(pr->first, pr->second);
+                    delete pr;
+                    vTaskDelete(nullptr);
+                }, "btn_ducky", 8192, p, 1, nullptr, 0);
+            } else {
+                logLine("btn: script not found or unreadable: " + sname);
+            }
+        }
+    } else if (digitalRead(PIN_BTN_BOOT) == HIGH) {
+        btnDownAt = 0;
+    }
 
     // ---- USB host detection / autostart chain -------------------------------
     bool nowUsb = tud_connected();

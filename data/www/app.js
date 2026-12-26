@@ -1184,6 +1184,10 @@ function settingsView(){
         <option value="2">2 — Portrait 180° (80×160)</option>
         <option value="3">3 — Landscape 270° (160×80, USB left)</option>
       </select></label>
+    <label>BOOT button short press (ignored while WAIT_BUTTON is active)
+      <select id="bootBtnScript">
+        <option value="">Do nothing (default)</option>
+      </select></label>
     <label><input type="checkbox" id="autoDetectOS" style="width:auto"> Auto-detect OS on plug-in (cached until unplug)</label>
   </div>
   <div class="setcard"><h3>${icon("keyboard")} USB Identity (Spoofing)</h3>
@@ -1291,6 +1295,21 @@ async function loadSettingsState(){
     $("#ledOnBoot").checked=!!s.ledOnBoot;
     $("#brightness").value=s.brightness??128;
     $("#screenRotation").value=String(s.rotation??3);
+    const savedBtnScr=s.bootBtnScript||"";
+    const btnSel=$("#bootBtnScript");
+    if(btnSel){
+      let opts=`<option value="">Do nothing (default)</option>`;
+      try{
+        const scripts=await api("/api/scripts");
+        const names=scripts.map(x=>x.name);
+        if(savedBtnScr && !names.includes(savedBtnScr)) names.unshift(savedBtnScr);
+        opts+=names.map(n=>`<option value="${esc(n)}">${esc(n)}</option>`).join("");
+      }catch(e){
+        if(savedBtnScr) opts+=`<option value="${esc(savedBtnScr)}">${esc(savedBtnScr)}</option>`;
+      }
+      btnSel.innerHTML=opts;
+      btnSel.value=savedBtnScr;
+    }
     $("#autoDetectOS").checked=!!s.autoDetectOS;
       if(s.permOff) toast("Interface is PERMANENTLY disabled (on reboot)","err");
     $("#mcpEnabled").checked=!!s.mcpEnabled;
@@ -1430,6 +1449,7 @@ async function saveSettings(){
   b.ledOnBoot=$("#ledOnBoot").checked;
   b.brightness=+$("#brightness").value;
   b.rotation=+$("#screenRotation").value;
+  b.bootBtnScript=$("#bootBtnScript")?$("#bootBtnScript").value:"";
   b.autoDetectOS=$("#autoDetectOS").checked;
   b.tempOff=$("#tempOff").checked;
   await jpost("/api/settings", b);

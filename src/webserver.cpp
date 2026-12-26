@@ -1453,6 +1453,10 @@ static void hSettings() {
     cfg.screenBrightness = constrain((int)extractJsonNum(body, "brightness", (long)cfg.screenBrightness), 0, 255);
     uint8_t prevRot = cfg.screenRotation;
     cfg.screenRotation   = (uint8_t)(constrain((int)extractJsonNum(body, "rotation", (long)cfg.screenRotation), 0, 3) & 3);
+    if (extractJsonStr(body, "bootBtnScript", v)) {
+        v.trim();
+        strlcpy(cfg.bootBtnScript, v.c_str(), sizeof(cfg.bootBtnScript));
+    }
     // interface flags come as booleans - hand-rolled detection:
     if (body.indexOf("\"screenOnBoot\":true") >= 0)  cfg.screenOnBoot = true;
     if (body.indexOf("\"screenOnBoot\":false") >= 0) cfg.screenOnBoot = false;
@@ -1487,6 +1491,7 @@ static void hSettingsGet() {
         ",\"ledOnBoot\":" + String(cfg.ledOnBoot ? "true" : "false") +
         ",\"brightness\":" + String(cfg.screenBrightness) +
         ",\"rotation\":" + String(cfg.screenRotation & 3) +
+        ",\"bootBtnScript\":\"" + String(cfg.bootBtnScript) + "\"" +
         ",\"autoDetectOS\":" + String(cfg.autoDetectOS ? "true" : "false") +
         ",\"wifiHidden\":" + String(cfg.wifiHidden ? "true" : "false") +
         ",\"mcpEnabled\":" + String(mcp::enabled() ? "true" : "false") +

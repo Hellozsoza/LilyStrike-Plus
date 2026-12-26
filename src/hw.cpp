@@ -21,6 +21,8 @@ namespace hw {
 Adafruit_ST7735* tft = nullptr;
 static bool sdOK = false;
 static volatile bool btnFlag = false;
+static volatile bool btnWaitActive = false;
+static volatile uint32_t btnConsumedUntil = 0;
 static bool s_screenOn = false;
 static SemaphoreHandle_t s_tftMtx = nullptr;
 static String s_lastText;
@@ -254,13 +256,25 @@ bool buttonPressed() {
     return digitalRead(PIN_BTN_BOOT) == LOW;
 }
 
+bool buttonWaiting() { return btnWaitActive; }
+
+bool buttonConsumedRecently() {
+    uint32_t until = btnConsumedUntil;
+    return until != 0 && (int32_t)(millis() - until) < 0;
+}
+
 bool buttonWait(uint32_t timeoutMs) {
+    btnFlag = false;                            // discard stale press before wait
+    btnWaitActive = true;
     uint32_t t0 = millis();
+    bool pressed = false;
     while (millis() - t0 < timeoutMs) {
-        if (buttonPressed()) return true;
+        if (buttonPressed()) { pressed = true; break; }
         delay(10);
     }
-    return false;
+    if (pressed) btnConsumedUntil = millis() + 450;
+    btnWaitActive = false;
+    return pressed;
 }
 
 // Wipe all user files/dirs on the SD card (recursive delete).

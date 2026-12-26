@@ -26,6 +26,7 @@ static void applyDefaults() {
     cfg.ledOnBoot = false;
     cfg.screenBrightness = 128;
     cfg.screenRotation = 3;              // default landscape matching dongle shell
+    cfg.bootBtnScript[0] = '\0';         // BOOT button does nothing by default
     cfg.autoDetectOS = false;
     cfg.wifiHidden = false;
     strlcpy(cfg.hostname, "lilystrike", sizeof(cfg.hostname));
@@ -46,6 +47,7 @@ void configLoad(bool safeMode) {
     cfg.ledOnBoot         = prefs.getBool("ledOn", cfg.ledOnBoot);
     cfg.screenBrightness  = prefs.getUChar("scrBr", cfg.screenBrightness);
     cfg.screenRotation    = prefs.getUChar("scrRot", cfg.screenRotation) & 3;
+    prefs.getString("btnScr", cfg.bootBtnScript, sizeof(cfg.bootBtnScript));
     cfg.autoDetectOS      = prefs.getBool("autoOS", cfg.autoDetectOS);
     cfg.wifiHidden        = prefs.getBool("wifiHidden", cfg.wifiHidden);
     prefs.getString("hostname", cfg.hostname, sizeof(cfg.hostname));
@@ -62,7 +64,7 @@ template <typename F> static void withPrefs(F fn) {
 void configSaveWiFi()   { withPrefs([](Preferences& p){ p.putString("ssid", cfg.wifiSSID); p.putString("wpass", cfg.wifiPass); p.putBool("wifiHidden", cfg.wifiHidden); p.putString("hostname", cfg.hostname); }); }
 void configSaveLogin()  { withPrefs([](Preferences& p){ p.putString("wuser", cfg.webUser); p.putString("wpass2", cfg.webPass); }); }
 void configSaveEncryption(){ withPrefs([](Preferences& p){ p.putString("encp", cfg.encPassword); }); }
-void configSaveDisplay(){ withPrefs([](Preferences& p){ p.putBool("scrOn", cfg.screenOnBoot); p.putBool("ledOn", cfg.ledOnBoot); p.putUChar("scrBr", cfg.screenBrightness); p.putUChar("scrRot", cfg.screenRotation & 3); }); }
+void configSaveDisplay(){ withPrefs([](Preferences& p){ p.putBool("scrOn", cfg.screenOnBoot); p.putBool("ledOn", cfg.ledOnBoot); p.putUChar("scrBr", cfg.screenBrightness); p.putUChar("scrRot", cfg.screenRotation & 3); p.putString("btnScr", cfg.bootBtnScript); }); }
 void configSaveAutoOS() { withPrefs([](Preferences& p){ p.putBool("autoOS", cfg.autoDetectOS); }); }
 void configSaveInterfaceFlags() { withPrefs([](Preferences& p){ p.putBool("ifacePerm", cfg.ifaceDisabledPerm); p.putBool("ifaceTemp", cfg.ifaceTempOff); }); }
 
