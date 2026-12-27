@@ -237,10 +237,17 @@ void screenOff() {
     s_screenOn = false;
 }
 
+static bool   s_progActive = false;
+static String s_progTitle;
+static String s_progSub;
+static int    s_progPct = -1;
+static uint16_t s_progColor = 0;
+
 void screenClear() {
     media::clearCurrent();
     s_showingText = false;
     s_lastText = "";
+    s_progActive = false;
     if (tft) {
         tftLock();
         tft->fillScreen(ST77XX_BLACK);
@@ -254,10 +261,107 @@ void screenText(const String& t, uint16_t fg565, uint16_t bg565) {
     s_lastFg = fg565;
     s_lastBg = bg565;
     s_showingText = true;
+    s_progActive = false;
     if (!tft) return;
     tftLock();
     utf8font::drawCenteredText(tft, t, fg565, bg565);
     tftUnlock();
+}
+
+void screenProgress(const String& title, const String& subtitle, int pct, uint16_t barColor565) {
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    if (!tft) return;
+    media::clearCurrent();
+    s_showingText = false;
+    if (!screenIsOn()) screenOn();
+
+    bool fullRedraw = (!s_progActive || s_progTitle != title);
+    if (!fullRedraw && pct == s_progPct && subtitle == s_progSub && barColor565 == s_progColor) {
+        return; // nothing changed, skip SPI traffic
+    }
+
+    const uint16_t BG      = 0x2104; // Gruvbox dark #282828
+    const uint16_t FG      = 0xF758; // Gruvbox cream #ebdbb2
+    const uint16_t MUTED   = 0xA4D1; // Gruvbox gray #a89984
+    const uint16_t TRACK   = 0x39A7; // Gruvbox dark track #3c3836
+    const uint16_t BORDER  = 0x6B2C; // Gruvbox border #665c54
+    const uint16_t FILL    = (pct >= 100) ? 0x8E0F : barColor565; // teal on 100%, else accent
+
+    tftLock();
+    int16_t W = tft->width();
+    int16_t H = tft->height();
+    int16_t pad = 8;
+    int16_t barX = pad;
+    int16_t barW = W - pad * 2;
+    int16_t barH = (H >= 120) ? 18 : 14;
+    int16_t barY = (H >= 120) ? (H / 2 + 4) : 44;
+
+    tft->setTextWrap(false);
+
+    if (fullRedraw) {
+        tft->fillScreen(BG);
+        // Title at top
+        String tStr = title;
+        int maxTitleChars = (W - pad * 2) / 6;
+        if ((int)tStr.length() > maxTitleChars) tStr = tStr.substring(0, maxTitleChars);
+        tft->setTextSize(1);
+        tft->setTextColor(FG, BG);
+        int16_t tx = (W - (int16_t)tStr.length() * 6) / 2;
+        if (tx < 2) tx = 2;
+        tft->setCursor(tx, (H >= 120) ? 14 : 6);
+        tft->print(tStr);
+
+        // Progress bar frame
+        tft->drawRoundRect(barX, barY, barW, barH, 3, BORDER);
+        tft->fillRect(barX + 2, barY + 2, barW - 4, barH - 4, TRACK);
+    }
+
+    // Percentage (large, centered above the bar)
+    if (fullRedraw || pct != s_progPct || barColor565 != s_progColor) {
+        String pStr = String(pct) + "%";
+        int16_t pctY = (H >= 120) ? (barY - 26) : 20;
+        tft->fillRect(0, pctY, W, 18, BG);
+        tft->setTextSize(2);
+        tft->setTextColor(FILL, BG);
+        int16_t px = (W - (int16_t)pStr.length() * 12) / 2;
+        if (px < 2) px = 2;
+        tft->setCursor(px, pctY);
+        tft->print(pStr);
+
+        // Bar inner fill
+        int16_t innerW = barW - 4;
+        int16_t fillW  = (innerW * pct) / 100;
+        if (fillW > 0) {
+            tft->fillRect(barX + 2, barY + 2, fillW, barH - 4, FILL);
+        }
+        if (fillW < innerW) {
+            tft->fillRect(barX + 2 + fillW, barY + 2, innerW - fillW, barH - 4, TRACK);
+        }
+    }
+
+    // Subtitle below the bar
+    if (fullRedraw || subtitle != s_progSub) {
+        int16_t subY = barY + barH + ((H >= 120) ? 10 : 6);
+        tft->fillRect(0, subY, W, 12, BG);
+        String sStr = subtitle;
+        int maxSubChars = (W - 8) / 6;
+        if ((int)sStr.length() > maxSubChars) sStr = sStr.substring(0, maxSubChars);
+        tft->setTextSize(1);
+        tft->setTextColor(MUTED, BG);
+        int16_t sx = (W - (int16_t)sStr.length() * 6) / 2;
+        if (sx < 2) sx = 2;
+        tft->setCursor(sx, subY);
+        tft->print(sStr);
+    }
+
+    tftUnlock();
+
+    s_progActive = true;
+    s_progTitle  = title;
+    s_progSub    = subtitle;
+    s_progPct    = pct;
+    s_progColor  = barColor565;
 }
 
 // ---------------------------------------------------------------------------

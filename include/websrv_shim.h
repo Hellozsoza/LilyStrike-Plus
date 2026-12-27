@@ -1,39 +1,49 @@
 // ============================================================================
 // websrv_shim.h - WebServer-compatible facade over ESPAsyncWebServer
 // ----------------------------------------------------------------------------
-// WHY: ~68 route handlers in webserver.cpp + mcp.cpp were written against the
+// WHY: ~110 route handlers in webserver.cpp + mcp.cpp were written against the
 // synchronous ESP32 WebServer API (server.arg("plain"), server.send(...),
-// server.sendHeader(...), server.header("Cookie"), ...). Rewriting every
-// handler for the async callback model was high-risk. Instead this shim keeps
-// the ORIGINAL handler code untouched: it captures the currently-dispatched
-// AsyncWebServerRequest in a module pointer and serves the same method surface.
-//
-// Design notes:
-// - Only ONE request is dispatched at a time in practice (handlers are short,
-//   synchronous). The "current request" pointer is set by the router in
-//   webserver.cpp right before calling the handler.
-// - Raw JSON bodies arrive via the async body callback; the router stores
-//   them per-request and arg("plain") serves them (mirrors ESP8266-style
-//   WebServer behavior that our handlers expect).
-// - sendHeader() queues headers; send() applies them to the response
-//   (AsyncWebServer only allows headers before the response is begun).
-// - EvilAP keeps its OWN separate synchronous WebServer on port 80 (evilap.cpp)
-//   - deliberately untouched; it only runs while the main server is suspended.
+// server.sendHeader(...), server.header("Cookie"), ...). This shim keeps the
+// original handler code untouched and also provides an in-process virtual
+// request dispatcher (dispatchVirtual) so the BLE Companion GATT Server can
+// invoke EVERY WebUI /api/* endpoint directly with zero code duplication, even
+// when WiFi is off.
 // ============================================================================
 #pragma once
 #include <Arduino.h>
 #include <AsyncTCP.h>
 #include <ESPAsyncWebServer.h>
 #include <FS.h>
+#include <vector>
+
+struct VirtualRequest {
+    String method = "GET";   // "GET", "POST", "DELETE", "PUT"
+    String path   = "/";     // "/api/status" (may include ?query)
+    String query;            // optional extra query string "a=1&b=2"
+    String body;             // raw request body (JSON / text)
+    String cookie;           // optional Cookie header (e.g. "sid=...")
+    String auth;             // optional Authorization header
+    String contentType = "application/json";
+};
+
+struct VirtualResponse {
+    int    code = 404;
+    String contentType = "application/json";
+    String body;
+    String headers;          // newline-delimited "Name:Value\n"
+};
 
 class WebSrvShim {
 public:
     typedef void (*THandlerFunction)();
-    explicit WebSrvShim(uint16_t port) : _srv(port) {}
+    explicit WebSrvShim(uint16_t port);
 
-    // ---- registration (routed through the async server by the shim impl) ----
+    // ---- registration (routed through the async server + virtual table) ----
     void on(const char* path, WebRequestMethodComposite method, THandlerFunction fn);
     void onNotFound(THandlerFunction fn);
+
+    // ---- in-process virtual dispatch (used by BLE Companion App server) ----
+    bool dispatchVirtual(const VirtualRequest& req, VirtualResponse& resp);
 
     // ---- request surface used by handlers ----
     String arg(const char* key);            // "plain" = raw body; else query param
@@ -49,23 +59,23 @@ public:
 
     void sendHeader(const String& name, const String& value, bool first = false);
     void send(int code, const char* content_type = "text/plain", const String& content = String(""));
-    void streamFile(File& f, const char* type);   // small files -> buffered send
-    // Chunked FS streaming (constant RAM) - REQUIRED for large files like
-    // app.js (77KB): buffering a String + beginResponse copies it, and the
-    // double ~77KB heap alloc silently failed -> 200/500 with EMPTY body.
+    void streamFile(File& f, const char* type);
     void sendFSFile(fs::FS& fs, const String& path, const char* type);
 
-    // ---- lifecycle (also shimmed: no handleClient needed) ----
+    // ---- lifecycle ----
     void begin() { _srv.begin(); }
     void stop()  { _srv.end();  }
-    void handleClient() {}   // async server needs no polling
-    // Escape hatch for the WS endpoint + event wiring in webserver.cpp
+    void handleClient() {}
     AsyncWebServer& raw() { return _srv; }
-    // For custom handlers outside the on()/onBody flow (e.g. SSE-tagged
-    // requests): adopt a request into the shim context with a supplied body
-    // so sync-style handlers can read it via arg("plain").
     void adoptRequest(AsyncWebServerRequest* r, const String& body);
     void releaseRequest();
+
 private:
+    struct RouteEntry {
+        String path;
+        WebRequestMethodComposite method;
+        THandlerFunction fn;
+    };
     AsyncWebServer _srv;
+    std::vector<RouteEntry> _routes;
 };

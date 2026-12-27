@@ -1600,9 +1600,9 @@ function settingsView(){
       <div style="font-weight:600;font-size:13px;margin-bottom:6px">Cloud Update (GitHub)</div>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <button class="small" id="cloudChkBtn" onclick="cloudOtaCheck()">Check for Updates</button>
-        <button class="small primary" id="cloudAllBtn" onclick="cloudOtaStart('both')">Update All (Firmware + Web UI)</button>
-        <button class="small" id="cloudFwBtn" onclick="cloudOtaStart('firmware')">Firmware Only</button>
-        <button class="small" id="cloudFsBtn" onclick="cloudOtaStart('webui')">Web UI Only</button>
+        <button class="small primary" id="cloudAllBtn" style="display:none" onclick="cloudOtaStart('both')">Update All (Firmware + Web UI)</button>
+        <button class="small" id="cloudFwBtn" style="display:none" onclick="cloudOtaStart('firmware')">Firmware Only</button>
+        <button class="small" id="cloudFsBtn" style="display:none" onclick="cloudOtaStart('webui')">Web UI Only</button>
       </div>
       <div id="cloudOtaInfo" class="muted" style="font-size:12px;margin-top:6px">Requires LAN WiFi with internet access and a Micro-SD card.</div>
       <div id="cloudOtaBarWrap" style="display:none;margin-top:6px;height:6px;background:var(--bg);border-radius:4px;overflow:hidden">
@@ -1821,6 +1821,10 @@ function setCloudBtnsDisabled(dis){
 }
 async function cloudOtaCheck(){
   const info=$("#cloudOtaInfo");
+  const allBtn=$("#cloudAllBtn"), fwBtn=$("#cloudFwBtn"), fsBtn=$("#cloudFsBtn");
+  if(allBtn) allBtn.style.display="none";
+  if(fwBtn)  fwBtn.style.display="none";
+  if(fsBtn)  fsBtn.style.display="none";
   setCloudBtnsDisabled(true);
   if(info) info.textContent="Checking GitHub for latest build...";
   try{
@@ -1830,6 +1834,11 @@ async function cloudOtaCheck(){
       toast(r.error||"Cloud check failed","err");
     }else{
       const status = r.updateAvailable ? "Update available!" : "Already up to date.";
+      if(r.updateAvailable){
+        if(allBtn) allBtn.style.display = (r.fwChanged && r.fsChanged) ? "" : "none";
+        if(fwBtn)  fwBtn.style.display  = r.fwChanged ? "" : "none";
+        if(fsBtn)  fsBtn.style.display  = r.fsChanged ? "" : "none";
+      }
       if(info) info.textContent=`${status} Latest ${r.version||""} (FW ${r.fwSha}, UI ${r.fsSha})${r.sdReady?"":" — SD card not detected"}`;
       toast(status);
     }

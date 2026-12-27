@@ -54,6 +54,17 @@ static void setState(const String& stage, int prog, const String& err = "",
     s_done      = done;
     s_rebooting = rebooting;
     unlock();
+
+    // Mirror update progress on the built-in TFT (percentage + progress bar)
+    if (err.length()) {
+        hw::screenProgress("Update Failed", err, prog, 0xF800);
+    } else if (rebooting) {
+        hw::screenProgress("Cloud Update", "Rebooting...", 100, 0x8E0F);
+    } else if (done) {
+        hw::screenProgress("Cloud Update", stage, 100, 0x8E0F);
+    } else {
+        hw::screenProgress("Cloud Update", stage, prog, 0xFC03);
+    }
 }
 
 struct ManifestInfo {

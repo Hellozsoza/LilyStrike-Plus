@@ -22,6 +22,9 @@ enum DeviceKind : uint8_t {
 // idle until first scan/connect from the Web UI.
 void init();
 
+// Ensure shared NimBLE stack is initialized (safe to call from ble_app too).
+void ensureInitialized();
+
 // Periodic housekeeping (auto-reconnect saved devices when disconnected).
 // Call from loop(). Non-blocking.
 void handle();

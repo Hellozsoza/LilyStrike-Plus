@@ -355,15 +355,22 @@ static void upsertSavedDevice(const String& addr, uint8_t addrType, const String
 }
 
 // ---- NimBLE Init & Callbacks ------------------------------------------------
-static void ensureBleInit() {
+void ensureInitialized() {
     if (s_bleReady) return;
-    NimBLEDevice::init("LilyStrike-Dongle");
-    NimBLEDevice::setPower(ESP_PWR_LVL_P9);
-    // Bonding + Secure Connections (Just Works) — required by BLE keyboards/mice/Xbox
-    NimBLEDevice::setSecurityAuth(true, false, true);
-    NimBLEDevice::setSecurityIOCap(BLE_HS_IO_NO_INPUT_OUTPUT);
+    if (!NimBLEDevice::isInitialized()) {
+        NimBLEDevice::init("LilyStrike-Plus");
+        NimBLEDevice::setMTU(517);
+        NimBLEDevice::setPower(ESP_PWR_LVL_P9);
+        // Bonding + Secure Connections (Just Works) — required by BLE keyboards/mice/Xbox
+        NimBLEDevice::setSecurityAuth(true, false, true);
+        NimBLEDevice::setSecurityIOCap(BLE_HS_IO_NO_INPUT_OUTPUT);
+    }
     s_bleReady = true;
-    logLine("ble: NimBLE HID Host initialized");
+    logLine("ble: NimBLE stack initialized (dual-role Central + Peripheral)");
+}
+
+static void ensureBleInit() {
+    ensureInitialized();
 }
 
 class HidClientCallbacks : public NimBLEClientCallbacks {

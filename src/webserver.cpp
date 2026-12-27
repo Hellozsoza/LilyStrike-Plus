@@ -47,6 +47,7 @@
 #include "crypt.h"
 #include "hw.h"
 #include "ir.h"
+#include "ble_app.h"
 #include "media.h"
 #include "ble_hid.h"
 #include "cloud_ota.h"
@@ -148,7 +149,7 @@ void wsEvent(const String& event, const String& payload) {
 }
 namespace web { String buildStatusJson(); }   // defined below with hStatus
 void wsPushStatus() {
-    if (ws.count() == 0) return;
+    if (ws.count() == 0 && !bleapp::isEventSubscribed()) return;
     wsEvent("status", web::buildStatusJson());
 }
 
@@ -248,6 +249,7 @@ String buildStatusJson() {
          ",\"sdTotal\":" + String(hw::sdTotalBytes()) +
          ",\"sdFree\":" + String(hw::sdFreeBytes()) +
          ",\"usbHost\":" + String(g_state.usbHostPresent ? "true" : "false") +
+         ",\"bleAppConnected\":" + String(bleapp::isConnected() ? "true" : "false") +
          ",\"wifiClients\":" + String(WiFi.softAPgetStationNum()) +
          ",\"ip\":\"" + web::localIP() + "\"" +
          ",\"netConnected\":" + String(WiFi.status()==WL_CONNECTED ? "true":"false") +
@@ -1517,6 +1519,69 @@ static void hBleAuto() {
     json(200, "{\"ok\":true}");
 }
 
+// Chunked base64 media upload (for BLE companion app or REST clients)
+// POST /api/media/upload_chunk  {"name":"pic.gif","offset":0,"b64":"..."}
+static void hMediaUploadChunk() {
+    requireAuth(); if (!isAuthed()) return;
+    String body = server.arg("plain");
+    String name, b64;
+    if (!extractJsonStr(body, "name", name) || !name.length() ||
+        !extractJsonStr(body, "b64", b64)) {
+        return jsonErr(400, "name and b64 required");
+    }
+    int slash = name.lastIndexOf('/');
+    if (slash >= 0) name = name.substring(slash + 1);
+    int bslash = name.lastIndexOf('\\');
+    if (bslash >= 0) name = name.substring(bslash + 1);
+    name.trim();
+    if (!name.length() || name.indexOf("..") >= 0) return jsonErr(400, "invalid filename");
+
+    String low = name; low.toLowerCase();
+    if (!(low.endsWith(".png") || low.endsWith(".jpg") || low.endsWith(".jpeg") || low.endsWith(".gif"))) {
+        return jsonErr(400, "unsupported media type (png/jpg/gif only)");
+    }
+
+    int offset = (int)extractJsonNum(body, "offset", 0);
+    size_t outLen = (b64.length() / 4) * 3 + 3;
+    std::vector<uint8_t> bin(outLen);
+    size_t actual = 0;
+    if (b64.length() > 0) {
+        if (mbedtls_base64_decode(bin.data(), outLen, &actual,
+                                  (const uint8_t*)b64.c_str(), b64.length()) != 0) {
+            return jsonErr(400, "bad base64");
+        }
+    }
+    bin.resize(actual);
+
+    String path = "/media/" + name;
+    bool useLfs = !hw::sdMount();
+    size_t written = 0;
+    if (useLfs) {
+        if (!LittleFS.exists("/media")) LittleFS.mkdir("/media");
+        File f = LittleFS.open(path, offset == 0 ? FILE_WRITE : FILE_APPEND);
+        if (!f) return jsonErr(500, "cannot open LittleFS media file");
+        if (actual > 0) written = f.write(bin.data(), actual);
+        f.close();
+    } else {
+        sdLock();
+        if (!SD_MMC.exists("/media")) SD_MMC.mkdir("/media");
+        File f = SD_MMC.open(path, offset == 0 ? FILE_WRITE : FILE_APPEND);
+        if (!f) { sdUnlock(); return jsonErr(500, "cannot open SD media file"); }
+        if (actual > 0) written = f.write(bin.data(), actual);
+        f.close();
+        sdUnlock();
+    }
+    if (written != actual) return jsonErr(507, "incomplete write (storage full)");
+    int total = (int)extractJsonNum(body, "total", 0);
+    if (total > 0) {
+        int pct = (int)(((uint64_t)(offset + written) * 100ULL) / (uint64_t)total);
+        if (pct > 100) pct = 100;
+        hw::screenProgress("Uploading Media", name, pct, 0x8E0F);
+    }
+    String retPath = (useLfs ? "lfs:" : "") + path;
+    json(200, "{\"ok\":true,\"path\":\"" + jesc(retPath) + "\",\"written\":" + String(written) + "}");
+}
+
 // ---- Cloud OTA Update API (GitHub Pages -> SD -> Flash) --------------------
 static void hCloudOtaCheck() {
     requireAuth(); if (!isAuthed()) return;
@@ -1957,11 +2022,12 @@ void handle() {
         while (xQueueReceive(s_wsQueue, &j, 0) == pdTRUE) {
             if (j) {
                 if (ws.count()) ws.textAll(*j);
+                if (bleapp::isEventSubscribed()) bleapp::pushEvent(*j);
                 delete j;
             }
         }
     }
-    if (ws.count() && millis() - s_lastPush > 2000) {
+    if ((ws.count() || bleapp::isEventSubscribed()) && millis() - s_lastPush > 2000) {
         s_lastPush = millis();
         wsPushStatus();
     }
@@ -2086,6 +2152,7 @@ void setupRoutes() {
     server.on("/api/media", HTTP_DELETE, hMediaDelete);
     server.on("/api/media/show", HTTP_POST, hMediaShow);
     server.on("/api/media/stop", HTTP_POST, hMediaStop);
+    server.on("/api/media/upload_chunk", HTTP_POST, hMediaUploadChunk);
     server.on("/api/ble/status", HTTP_GET, hBleStatus);
     server.on("/api/ble/scan", HTTP_POST, hBleScan);
     server.on("/api/ble/connect", HTTP_POST, hBleConnect);
@@ -2192,6 +2259,14 @@ void setupRoutes() {
         }
         if (s_mActive && s_mFile) {
             s_mWritten += s_mFile.write(d, len);
+            if (s_mExpected > 0) {
+                int pct = (int)(((uint64_t)s_mWritten * 100ULL) / (uint64_t)s_mExpected);
+                if (pct > 100) pct = 100;
+                String shortName = s_mPath;
+                int sl = shortName.lastIndexOf('/');
+                if (sl >= 0) shortName = shortName.substring(sl + 1);
+                hw::screenProgress("Uploading Media", shortName, pct, 0x8E0F);
+            }
         }
     });
     mediaUp->onRequest([](AsyncWebServerRequest* r) {
@@ -2211,10 +2286,15 @@ void setupRoutes() {
         if (!ok) {
             String msg = s_mErrMsg.length() ? s_mErrMsg : String("Empty upload (no file body received)");
             int code = s_mErrMsg.length() ? s_mErrCode : 400;
+            hw::screenProgress("Upload Failed", msg, 0, 0xF800);
             logLine("media: upload rejected (" + String(code) + "): " + msg);
             r->send(code, "application/json", "{\"ok\":false,\"error\":\"" + jesc(msg) + "\"}");
             return;
         }
+        String shortName = s_mPath;
+        int sl = shortName.lastIndexOf('/');
+        if (sl >= 0) shortName = shortName.substring(sl + 1);
+        hw::screenProgress("Uploading Media", shortName + " OK", 100, 0x8E0F);
         String retPath = (s_mUseLfs ? "lfs:" : "") + s_mPath;
         logLine("media: uploaded " + retPath + " (" + String(s_mWritten) + "B)");
         r->send(200, "application/json", "{\"ok\":true,\"path\":\"" + retPath + "\",\"size\":" + String(s_mWritten) + "}");
@@ -2247,6 +2327,17 @@ void setupRoutes() {
         if (s_otaActive) {
             size_t w = Update.write(d, len);
             if (w != len) { logLine("ota: SHORT WRITE " + String(w) + "/" + String(len)); }
+            if (total > 0) {
+                int pct = (int)(((uint64_t)(index + len) * 100ULL) / (uint64_t)total);
+                if (pct > 100) pct = 100;
+                static int s_lastOtaPct = -1;
+                if (index == 0 || pct != s_lastOtaPct) {
+                    s_lastOtaPct = pct;
+                    hw::screenProgress("Firmware Update",
+                                       String((index + len) / 1024) + "/" + String(total / 1024) + " KB",
+                                       pct, 0xFC03);
+                }
+            }
         }
     });
     ota->onRequest([](AsyncWebServerRequest* r) {
@@ -2258,10 +2349,12 @@ void setupRoutes() {
         if (Update.hasError() || !Update.end(true)) {
             StreamString err; Update.printError(err);
             Update.abort();                       // reset state for the next try
+            hw::screenProgress("Update Failed", "Firmware OTA error", 0, 0xF800);
             logLine("ota: FAILED " + err);
             r->send(500, "text/plain", "OTA failed: " + err);
             return;
         }
+        hw::screenProgress("Firmware Update", "Rebooting...", 100, 0x8E0F);
         logLine("ota: update applied (" + String(Update.size() / 1024) + "KB) - rebooting");
         r->send(200, "application/json", "{\"ok\":true,\"reboot\":true}");
         s_otaReboot = true;
@@ -2315,16 +2408,29 @@ void setupRoutes() {
         }
         if (esp_partition_write(s_fsPart, s_fsWritten, d, len) != ESP_OK) {
             logLine("fsota: write FAILED at " + String(s_fsWritten));
+            hw::screenProgress("Update Failed", "Web UI write error", 0, 0xF800);
             s_fsActive = false;
             return;
         }
         s_fsWritten += len;
+        if (s_fsTotal > 0) {
+            int pct = (int)(((uint64_t)s_fsWritten * 100ULL) / (uint64_t)s_fsTotal);
+            if (pct > 100) pct = 100;
+            static int s_lastFsPct = -1;
+            if (index == 0 || pct != s_lastFsPct) {
+                s_lastFsPct = pct;
+                hw::screenProgress("Web UI Update",
+                                   String(s_fsWritten / 1024) + "/" + String(s_fsTotal / 1024) + " KB",
+                                   pct, 0xFC03);
+            }
+        }
     });
     fsota->onRequest([](AsyncWebServerRequest* r) {
         bool active = s_fsActive;
         s_fsActive = false;
         logLine("fsota: end active=" + String(active ? 1 : 0) + " written=" + String(s_fsWritten));
         if (!active) { r->send(500, "text/plain", "FS update not started (auth?)"); return; }
+        hw::screenProgress("Web UI Update", "Done!", 100, 0x8E0F);
         s_fsRemount = true;                          // remount from handle()
         r->send(200, "application/json", "{\"ok\":true,\"written\":" + String(s_fsWritten) + "}");
     });
