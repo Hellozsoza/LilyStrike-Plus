@@ -774,6 +774,146 @@ void setAutoReconnect(bool enabled) {
     unlockBle();
 }
 
+bool isScanning()   { return (bool)s_scanning; }
+bool isConnecting() { return (bool)s_connecting; }
+
+int connectedCount() {
+    int n = 0;
+    lockBle();
+    for (int i = 0; i < MAX_CONNECTED; i++) {
+        if (s_slots[i].used) n++;
+    }
+    unlockBle();
+    return n;
+}
+
+static bool looksLikeMac(const String& s) {
+    if (s.length() != 17) return false;
+    for (int i = 0; i < 17; i++) {
+        char c = s[i];
+        if ((i % 3) == 2) { if (c != ':') return false; }
+        else if (!isxdigit((unsigned char)c)) return false;
+    }
+    return true;
+}
+
+// Resolve a MAC address or device name (case-insensitive) across connected,
+// saved, and recently scanned lists. Caller must NOT hold lockBle().
+static bool resolveQuery(const String& q, String& outAddr, uint8_t& outType,
+                         String& outName, DeviceKind& outKind) {
+    String needle = q; needle.trim();
+    if (!needle.length()) return false;
+    lockBle();
+    for (int i = 0; i < MAX_CONNECTED; i++) {
+        if (!s_slots[i].used) continue;
+        if (s_slots[i].addr.equalsIgnoreCase(needle) ||
+            (s_slots[i].name.length() && s_slots[i].name.equalsIgnoreCase(needle))) {
+            outAddr = s_slots[i].addr;
+            outType = s_slots[i].addrType;
+            outName = s_slots[i].name;
+            outKind = s_slots[i].configuredKind != KIND_AUTO ? s_slots[i].configuredKind : s_slots[i].detectedKind;
+            unlockBle();
+            return true;
+        }
+    }
+    for (const auto& d : s_saved) {
+        if (d.addr.equalsIgnoreCase(needle) ||
+            (d.name.length() && d.name.equalsIgnoreCase(needle))) {
+            outAddr = d.addr;
+            outType = d.addrType;
+            outName = d.name;
+            outKind = d.kind;
+            unlockBle();
+            return true;
+        }
+    }
+    for (const auto& s : s_scanResults) {
+        if (s.addr.equalsIgnoreCase(needle) ||
+            (s.name.length() && s.name.equalsIgnoreCase(needle))) {
+            outAddr = s.addr;
+            outType = s.addrType;
+            outName = s.name;
+            outKind = s.guess;
+            unlockBle();
+            return true;
+        }
+    }
+    unlockBle();
+    if (looksLikeMac(needle)) {
+        outAddr = needle;
+        outType = 0;
+        outName = needle;
+        outKind = KIND_AUTO;
+        return true;
+    }
+    return false;
+}
+
+bool isConnected(const String& addrOrName) {
+    String needle = addrOrName; needle.trim();
+    lockBle();
+    if (!needle.length()) {
+        bool any = false;
+        for (int i = 0; i < MAX_CONNECTED; i++) if (s_slots[i].used) { any = true; break; }
+        unlockBle();
+        return any;
+    }
+    for (int i = 0; i < MAX_CONNECTED; i++) {
+        if (!s_slots[i].used) continue;
+        if (s_slots[i].addr.equalsIgnoreCase(needle) ||
+            (s_slots[i].name.length() && s_slots[i].name.equalsIgnoreCase(needle))) {
+            unlockBle();
+            return true;
+        }
+    }
+    unlockBle();
+    return false;
+}
+
+bool connectByQuery(const String& addrOrName, DeviceKind kind) {
+    String addr, name;
+    uint8_t addrType = 0;
+    DeviceKind resolvedKind = KIND_AUTO;
+    if (!resolveQuery(addrOrName, addr, addrType, name, resolvedKind)) return false;
+    DeviceKind useKind = (kind != KIND_AUTO) ? kind : resolvedKind;
+    return connect(addr, addrType, name, useKind);
+}
+
+bool disconnectByQuery(const String& addrOrName) {
+    String addr, name;
+    uint8_t addrType = 0;
+    DeviceKind k = KIND_AUTO;
+    if (!resolveQuery(addrOrName, addr, addrType, name, k)) return false;
+    return disconnect(addr);
+}
+
+bool disconnectAll() {
+    std::vector<String> addrs;
+    lockBle();
+    for (int i = 0; i < MAX_CONNECTED; i++) {
+        if (s_slots[i].used) addrs.push_back(s_slots[i].addr);
+    }
+    unlockBle();
+    for (const auto& a : addrs) disconnect(a);
+    return true;
+}
+
+bool forgetByQuery(const String& addrOrName) {
+    String addr, name;
+    uint8_t addrType = 0;
+    DeviceKind k = KIND_AUTO;
+    if (!resolveQuery(addrOrName, addr, addrType, name, k)) return false;
+    return forget(addr);
+}
+
+bool setKindByQuery(const String& addrOrName, DeviceKind kind) {
+    String addr, name;
+    uint8_t addrType = 0;
+    DeviceKind k = KIND_AUTO;
+    if (!resolveQuery(addrOrName, addr, addrType, name, k)) return false;
+    return setKind(addr, kind);
+}
+
 String statusJson() {
     JsonDocument doc;
     lockBle();

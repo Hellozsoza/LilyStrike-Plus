@@ -37,6 +37,7 @@
 #include "crypt.h"
 #include "hw.h"
 #include "ir.h"
+#include "ble_hid.h"
 #include "media.h"
 #include "detect_os.h"
 #include "spoof.h"
@@ -200,7 +201,7 @@ static RGB parseColor(String hex) {
 }
 
 // ------------------------------------------------------- condition handling
-enum class Cond : uint8_t { NONE, OS, SSID, WIFI, EXPR };
+enum class Cond : uint8_t { NONE, OS, SSID, WIFI, BLE, EXPR };
 
 // ---------------------------------------------------------------- values
 // "Value commands" can be evaluated to a string. They are substituted inside
@@ -215,6 +216,7 @@ static String evalValueCmd(String token) {
     }
     if (up == "DETECT_OS")   return detectos::nameOf(detectos::lastResult());
     if (up == "WIFI_CONNECTED") return WiFi.status()==WL_CONNECTED ? "true":"false";
+    if (up == "BLE_CONNECTED")  return String(blehid::connectedCount());
     // Parameterised value commands: NAME arg [arg]
     int sp = token.indexOf(' ');
     String name = (sp>0)?token.substring(0,sp):token;
@@ -399,6 +401,8 @@ static bool evalCondition(Cond type, const String& arg) {
         }
         case Cond::WIFI:
             return WiFi.status() == WL_CONNECTED;
+        case Cond::BLE:
+            return blehid::isConnected(unquoteArg(arg));
         case Cond::EXPR: {
             bool r = false;
             evalExpr(arg, r);
@@ -416,6 +420,7 @@ struct Line { String cmd, args; int srcLine; };   // pre-parsed script line
 static Cond condTypeOf(const String& cmd) {
     if (cmd.equalsIgnoreCase("IF_SSID") ) return Cond::SSID;
     if (cmd.equalsIgnoreCase("IF_WIFI") ) return Cond::WIFI;
+    if (cmd.equalsIgnoreCase("IF_BLE") )  return Cond::BLE;
     if (cmd.equalsIgnoreCase("IF") )       return Cond::EXPR;  // generic IF <expr>
     return Cond::OS;   // IF_OS and bare ELSE_IF default to OS comparison
 }
@@ -475,7 +480,8 @@ RunResult run(const String& scriptText, const String& name) {
         for (int j = i + 1; j < (int)lines.size(); j++) {
             String& c = lines[j].cmd;
             if (c.equalsIgnoreCase("IF_OS") || c.equalsIgnoreCase("IF_SSID") ||
-                c.equalsIgnoreCase("IF_WIFI")) depth++;
+                c.equalsIgnoreCase("IF_WIFI") || c.equalsIgnoreCase("IF_BLE") ||
+                c.equalsIgnoreCase("IF")) depth++;
             else if (c.equalsIgnoreCase("END_IF")) {
                 if (depth == 0) return j;
                 depth--;
@@ -485,7 +491,8 @@ RunResult run(const String& scriptText, const String& name) {
     };
     auto isIfCmd = [](const String& c) {
         return c.equalsIgnoreCase("IF_OS") || c.equalsIgnoreCase("IF_SSID") ||
-               c.equalsIgnoreCase("IF_WIFI") || c.equalsIgnoreCase("IF");
+               c.equalsIgnoreCase("IF_WIFI") || c.equalsIgnoreCase("IF_BLE") ||
+               c.equalsIgnoreCase("IF");
     };
 
     // Pending IF blocks whose TRUE branch is executing; top = current block.
@@ -672,6 +679,70 @@ RunResult run(const String& scriptText, const String& name) {
             ir::startTvBGone();
             while (ir::tvBGoneRunning() && !g_stopRequested) delay(50);
             if (g_stopRequested) ir::stopTvBGone();
+        }
+        else if (cmd.equalsIgnoreCase("BLE_SCAN"))      {
+            // BLE_SCAN [seconds] [all]
+            auto av = parseArgs(args);
+            uint32_t sec = av.size() >= 1 ? (uint32_t)constrain(av[0].toInt(), 2, 10) : 4;
+            bool showAll = av.size() >= 2 && (av[1].equalsIgnoreCase("all") || av[1] == "1" || av[1].equalsIgnoreCase("true"));
+            if (!blehid::startScan(sec * 1000, showAll)) {
+                res.error += "BLE_SCAN: busy ";
+            } else {
+                uint32_t t0 = millis();
+                while (blehid::isScanning() && !g_stopRequested && millis() - t0 < (sec + 4) * 1000) delay(50);
+            }
+        }
+        else if (cmd.equalsIgnoreCase("BLE_CONNECT"))   {
+            // BLE_CONNECT <mac_or_name> [auto|keyboard|mouse|gamepad]
+            auto av = parseArgs(args);
+            if (av.empty()) {
+                res.error += "BLE_CONNECT: needs <mac_or_name> [type] ";
+            } else {
+                blehid::DeviceKind k = av.size() >= 2 ? blehid::parseKind(av[1]) : blehid::KIND_AUTO;
+                if (!blehid::connectByQuery(av[0], k)) {
+                    res.error += "BLE_CONNECT: device not found or busy '" + av[0] + "' ";
+                } else {
+                    uint32_t t0 = millis();
+                    while (blehid::isConnecting() && !g_stopRequested && millis() - t0 < 12000) delay(50);
+                }
+            }
+        }
+        else if (cmd.equalsIgnoreCase("BLE_DISCONNECT")) {
+            // BLE_DISCONNECT [mac_or_name] (no args = disconnect all)
+            auto av = parseArgs(args);
+            if (av.empty()) {
+                blehid::disconnectAll();
+            } else if (!blehid::disconnectByQuery(av[0])) {
+                res.error += "BLE_DISCONNECT: unknown device '" + av[0] + "' ";
+            }
+        }
+        else if (cmd.equalsIgnoreCase("BLE_FORGET"))    {
+            // BLE_FORGET <mac_or_name>
+            auto av = parseArgs(args);
+            if (av.empty()) {
+                res.error += "BLE_FORGET: needs <mac_or_name> ";
+            } else if (!blehid::forgetByQuery(av[0])) {
+                res.error += "BLE_FORGET: unknown device '" + av[0] + "' ";
+            }
+        }
+        else if (cmd.equalsIgnoreCase("BLE_TYPE"))      {
+            // BLE_TYPE <mac_or_name> <auto|keyboard|mouse|gamepad>
+            auto av = parseArgs(args);
+            if (av.size() < 2) {
+                res.error += "BLE_TYPE: needs <mac_or_name> <auto|keyboard|mouse|gamepad> ";
+            } else if (!blehid::setKindByQuery(av[0], blehid::parseKind(av[1]))) {
+                res.error += "BLE_TYPE: unknown device '" + av[0] + "' ";
+            }
+        }
+        else if (cmd.equalsIgnoreCase("BLE_AUTO"))      {
+            // BLE_AUTO <ON|OFF>
+            auto av = parseArgs(args);
+            if (av.empty()) {
+                res.error += "BLE_AUTO: needs ON or OFF ";
+            } else {
+                bool on = av[0].equalsIgnoreCase("ON") || av[0].equalsIgnoreCase("TRUE") || av[0] == "1";
+                blehid::setAutoReconnect(on);
+            }
         }
         else if (cmd.equalsIgnoreCase("SCREEN_TEXT"))   {
             // SCREEN_TEXT "Hello World" [#FF0000 [#000000]] - supports quoted strings

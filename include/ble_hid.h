@@ -44,6 +44,17 @@ bool setKind(const String& addr, DeviceKind kind);
 // Enable/disable automatic reconnection to saved BLE devices.
 void setAutoReconnect(bool enabled);
 
+// State queries & name-or-MAC helpers (used by DuckyScript)
+bool isScanning();
+bool isConnecting();
+int  connectedCount();
+bool isConnected(const String& addrOrName);
+bool connectByQuery(const String& addrOrName, DeviceKind kind = KIND_AUTO);
+bool disconnectByQuery(const String& addrOrName);
+bool disconnectAll();
+bool forgetByQuery(const String& addrOrName);
+bool setKindByQuery(const String& addrOrName, DeviceKind kind);
+
 // JSON status for GET /api/ble/status
 String statusJson();
 
