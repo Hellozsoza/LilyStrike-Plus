@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="gb_bg0_hard">#1d2021</color>
+    <color name="gb_bg0">#282828</color>
+    <color name="gb_bg1">#3c3836</color>
+    <color name="gb_bg2">#504945</color>
+    <color name="gb_fg">#ebdbb2</color>
+    <color name="gb_fg_muted">#a89984</color>
+    <color name="gb_orange">#fe8019</color>
+    <color name="gb_yellow">#fabd2f</color>
+    <color name="gb_aqua">#8ec07c</color>
+    <color name="gb_green">#b8bb26</color>
+    <color name="gb_red">#fb4934</color>
+    <color name="gb_blue">#83a598</color>
+</resources>
