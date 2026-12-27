@@ -1834,12 +1834,14 @@ async function cloudOtaCheck(){
       toast(r.error||"Cloud check failed","err");
     }else{
       const status = r.updateAvailable ? "Update available!" : "Already up to date.";
+      const fwState = r.fwChanged ? "update available" : "up to date";
+      const uiState = r.fsChanged ? "update available" : "up to date";
       if(r.updateAvailable){
         if(allBtn) allBtn.style.display = (r.fwChanged && r.fsChanged) ? "" : "none";
         if(fwBtn)  fwBtn.style.display  = r.fwChanged ? "" : "none";
         if(fsBtn)  fsBtn.style.display  = r.fsChanged ? "" : "none";
       }
-      if(info) info.textContent=`${status} Latest ${r.version||""} (FW ${r.fwSha}, UI ${r.fsSha})${r.sdReady?"":" — SD card not detected"}`;
+      if(info) info.textContent=`${status} Firmware: ${fwState} · Web UI: ${uiState}${r.sdReady?"":" — SD card not detected"}`;
       toast(status);
     }
   }catch(e){

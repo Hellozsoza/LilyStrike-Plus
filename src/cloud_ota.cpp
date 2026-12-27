@@ -19,6 +19,8 @@
 #include <Update.h>
 #include <ArduinoJson.h>
 #include <esp_partition.h>
+#include <esp_ota_ops.h>
+#include <esp_app_desc.h>
 #include <esp_heap_caps.h>
 #include <mbedtls/sha256.h>
 #include <mbedtls/platform.h>
@@ -110,6 +112,8 @@ struct ManifestInfo {
     String version;
     String fwSha;
     String fsSha;
+    String appSha;    // esp_app_desc_t.app_elf_sha256 embedded in firmware.bin
+    String webuiHash; // content hash embedded in /www/build_id.txt inside littlefs.bin
     String error;
 };
 
@@ -161,7 +165,9 @@ static ManifestInfo fetchManifest() {
         m.error = "Invalid manifest.json";
         return m;
     }
-    m.version = doc["version"] | "";
+    m.version   = doc["version"] | "";
+    m.appSha    = doc["appSha256"] | "";
+    m.webuiHash = doc["webuiHash"] | "";
     JsonArray parts = doc["builds"][0]["parts"];
     for (JsonObject p : parts) {
         String path = p["path"] | "";
@@ -275,33 +281,41 @@ static bool downloadToSd(const String& filename, const char* sdPath,
     WiFiClient* stream = http.getStreamPtr();
     static uint8_t buf[4096];
     int downloaded = 0;
+    int lastPct = -1;
     uint32_t lastData = millis();
+    int eofRetries = 0;
 
     while (downloaded < total) {
-        int avail = stream->available();
-        if (avail > 0) {
-            int toRead = avail > (int)sizeof(buf) ? (int)sizeof(buf) : avail;
-            int got = stream->readBytes(buf, toRead);
-            if (got > 0) {
-                size_t wr = f.write(buf, got);
-                if (wr != (size_t)got) {
-                    errOut = "SD write error (card full?)";
-                    f.close();
-                    SD_MMC.remove(sdPath);
-                    mbedtls_sha256_free(&sha);
-                    http.end();
-                    return false;
-                }
-                mbedtls_sha256_update(&sha, buf, got);
-                downloaded += got;
-                lastData = millis();
-                int pct = (int)((int64_t)downloaded * 100 / total);
+        int remaining = total - downloaded;
+        int toRead = remaining > (int)sizeof(buf) ? (int)sizeof(buf) : remaining;
+        // Call read() directly on NetworkClientSecure: available() can return 0
+        // even when encrypted TLS record bytes are waiting on the socket.
+        int got = stream->read(buf, (size_t)toRead);
+        if (got > 0) {
+            eofRetries = 0;
+            size_t wr = f.write(buf, (size_t)got);
+            if (wr != (size_t)got) {
+                errOut = "SD write error (card full?)";
+                f.close();
+                SD_MMC.remove(sdPath);
+                mbedtls_sha256_free(&sha);
+                http.end();
+                return false;
+            }
+            mbedtls_sha256_update(&sha, buf, (size_t)got);
+            downloaded += got;
+            lastData = millis();
+            int pct = (int)((int64_t)downloaded * 100 / total);
+            if (pct != lastPct) {
+                lastPct = pct;
                 setState("Downloading " + label + " (" + String(downloaded / 1024) + " / " +
                          String(total / 1024) + " KB)", pct);
             }
         } else {
-            if (!http.connected() && !stream->available()) break;
-            if (millis() - lastData > 20000) {
+            if (!http.connected() && !stream->available()) {
+                if (++eofRetries > 20) break;
+            }
+            if (millis() - lastData > 25000) {
                 errOut = "Download timed out for " + filename;
                 f.close();
                 SD_MMC.remove(sdPath);
@@ -541,6 +555,22 @@ void initTlsAllocator() {
     ensureTlsPsramAllocator();
 }
 
+static String runningAppSha256() {
+    const esp_app_desc_t* desc = esp_app_get_description();
+    if (!desc) return "";
+    return shaToHex(desc->app_elf_sha256);
+}
+
+static String installedWebUiHash() {
+    if (!LittleFS.exists("/www/build_id.txt")) return "";
+    File f = LittleFS.open("/www/build_id.txt", "r");
+    if (!f) return "";
+    String s = f.readString();
+    f.close();
+    s.trim();
+    return s;
+}
+
 String checkJson() {
     JsonDocument doc;
     if (WiFi.status() != WL_CONNECTED) {
@@ -558,19 +588,37 @@ String checkJson() {
 
     Preferences p;
     p.begin("cloudota", true);
-    String instFw = p.getString("fwSha", "");
-    String instFs = p.getString("fsSha", "");
+    String nvsFw = p.getString("fwSha", "");
+    String nvsFs = p.getString("fsSha", "");
     p.end();
 
-    bool fwChanged = !instFw.equalsIgnoreCase(m.fwSha);
-    bool fsChanged = !instFs.equalsIgnoreCase(m.fsSha);
+    String runAppSha  = runningAppSha256();
+    String instUiHash = installedWebUiHash();
+
+    // Compare actual embedded running firmware ELF SHA-256 against manifest appSha256
+    // (works regardless of whether firmware was flashed manually, via Web Flasher, or via Cloud OTA).
+    bool fwChanged = true;
+    if (m.appSha.length() && runAppSha.length()) {
+        fwChanged = !runAppSha.equalsIgnoreCase(m.appSha);
+    } else {
+        fwChanged = !nvsFw.equalsIgnoreCase(m.fwSha);
+    }
+
+    // Compare actual installed /www/build_id.txt against manifest webuiHash
+    // (falls back to NVS fsSha only on older LittleFS images without build_id.txt).
+    bool fsChanged = true;
+    if (m.webuiHash.length() && instUiHash.length()) {
+        fsChanged = !instUiHash.equalsIgnoreCase(m.webuiHash);
+    } else if (nvsFs.length()) {
+        fsChanged = !nvsFs.equalsIgnoreCase(m.fsSha);
+    }
 
     doc["ok"]              = true;
     doc["version"]         = m.version;
     doc["fwSha"]           = m.fwSha.substring(0, 12);
     doc["fsSha"]           = m.fsSha.substring(0, 12);
-    doc["installedFwSha"]  = instFw.length() ? instFw.substring(0, 12) : "";
-    doc["installedFsSha"]  = instFs.length() ? instFs.substring(0, 12) : "";
+    doc["installedFwSha"]  = runAppSha.length() ? runAppSha.substring(0, 12) : (nvsFw.length() ? nvsFw.substring(0, 12) : "");
+    doc["installedFsSha"]  = instUiHash.length() ? instUiHash.substring(0, 12) : (nvsFs.length() ? nvsFs.substring(0, 12) : "");
     doc["fwChanged"]       = fwChanged;
     doc["fsChanged"]       = fsChanged;
     doc["updateAvailable"] = (fwChanged || fsChanged);
