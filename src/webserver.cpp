@@ -1693,7 +1693,7 @@ static void hLoginHtml() {
 }
 static void hStatic() {
     String p = server.uri();
-    if (p != "/login.html" && p != "/app.js" && p != "/style.css") { server.send(404); return; }
+    if (p != "/login.html" && p != "/app.js" && p != "/style.css" && p != "/gifopt.js") { server.send(404); return; }
     serveWWW(p.c_str());
 }
 

@@ -2297,7 +2297,7 @@ function onMediaFilePick(){
   const f=$("#mediaUp")?.files?.[0];
   const box=$("#gifOptBox");
   if(!box) return;
-  const isGif=!!(f && /\.gif$/i.test(f.name));
+  const isGif=!!(f && (/\.gif$/i.test(f.name) || f.type==="image/gif"));
   box.style.display=isGif?"":"none";
   if(isGif) updateGifModeLbl();
 }
@@ -2336,7 +2336,7 @@ async function mediaUpload(){
   const btn=$("#mediaUpBtn"), st=$("#mediaUpStat");
   btn.disabled=true;
 
-  if(/\.gif$/i.test(f.name) && window.GifOpt){
+  if((/\.gif$/i.test(f.name) || f.type==="image/gif") && window.GifOpt){
     const MAX_MEDIA_BYTES=2*1024*1024;
     const chosenIdx=Math.max(0, Math.min(2, +($("#gifMode")?.value??1)));
     let variants=null;
