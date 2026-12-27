@@ -49,6 +49,7 @@
 #include "ir.h"
 #include "media.h"
 #include "ble_hid.h"
+#include "cloud_ota.h"
 #include "ducky.h"
 #include <WiFi.h>
 #include "websrv_shim.h"
@@ -1516,6 +1517,26 @@ static void hBleAuto() {
     json(200, "{\"ok\":true}");
 }
 
+// ---- Cloud OTA Update API (GitHub Pages -> SD -> Flash) --------------------
+static void hCloudOtaCheck() {
+    requireAuth(); if (!isAuthed()) return;
+    server.sendHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+    json(200, cloudota::checkJson());
+}
+static void hCloudOtaUpdate() {
+    requireAuth(); if (!isAuthed()) return;
+    String body = server.arg("plain"), target = "both";
+    extractJsonStr(body, "target", target);
+    String err;
+    if (!cloudota::startUpdate(target, err)) return jsonErr(400, err);
+    json(200, "{\"ok\":true}");
+}
+static void hCloudOtaStatus() {
+    requireAuth(); if (!isAuthed()) return;
+    server.sendHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+    json(200, cloudota::statusJson());
+}
+
 // ---- Infrared TV Remote API ------------------------------------------------
 static void hIrBrands() {
     requireAuth(); if (!isAuthed()) return;
@@ -2072,6 +2093,9 @@ void setupRoutes() {
     server.on("/api/ble/forget", HTTP_POST, hBleForget);
     server.on("/api/ble/type", HTTP_POST, hBleType);
     server.on("/api/ble/auto", HTTP_POST, hBleAuto);
+    server.on("/api/ota/cloud/check", HTTP_GET, hCloudOtaCheck);
+    server.on("/api/ota/cloud/update", HTTP_POST, hCloudOtaUpdate);
+    server.on("/api/ota/cloud/status", HTTP_GET, hCloudOtaStatus);
     server.on("/api/ir/brands", HTTP_GET, hIrBrands);
     server.on("/api/ir/tv", HTTP_POST, hIrTv);
     server.on("/api/ir/send", HTTP_POST, hIrSend);

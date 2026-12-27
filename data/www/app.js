@@ -727,6 +727,98 @@ const KEY_ROWS=[["`","1","2","3","4","5","6","7","8","9","0","-","=","BACKSPACE"
 const MOD_NAMES=["CTRL","GUI","ALT","SHIFT","ALTGR"];
 let mouseMode="pad";
 
+let physKbEnabled = true;
+const physMods = new Set();
+const physKeysDown = new Set();
+let _physKbAttached = false;
+
+function mapDomKeyToHid(e){
+  const k = e.key;
+  if(k==="Control") return {mod:"CTRL"};
+  if(k==="Shift")   return {mod:"SHIFT"};
+  if(k==="Alt")     return {mod:"ALT"};
+  if(k==="Meta")    return {mod:"GUI"};
+  if(k==="AltGraph")return {mod:"ALTGR"};
+  const map={
+    Enter:"ENTER", Backspace:"BACKSPACE", Tab:"TAB", Escape:"ESC",
+    Delete:"DELETE", Insert:"INSERT", Home:"HOME", End:"END",
+    PageUp:"PAGEUP", PageDown:"PAGEDOWN", CapsLock:"CAPSLOCK",
+    ArrowUp:"UP", ArrowDown:"DOWN", ArrowLeft:"LEFT", ArrowRight:"RIGHT",
+    " ":"SPACE"
+  };
+  if(map[k]) return {key:map[k]};
+  if(/^F([1-9]|1[0-2])$/.test(k)) return {key:k};
+  if(k && k.length===1) return {key:k};
+  return null;
+}
+function syncAllMods(){
+  const all = new Set([...heldMods, ...physMods]);
+  api("/api/hid/mods",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({mods:[...all]})});
+  document.querySelectorAll("#mods .mod").forEach(b=>{
+    b.classList.toggle("held", all.has(b.dataset.mod));
+  });
+}
+function releaseAllPhysInput(){
+  let modChanged = false;
+  if(physMods.size){ physMods.clear(); modChanged = true; }
+  for(const hk of physKeysDown){
+    api("/api/hid/key",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({key:hk,type:"up"})});
+  }
+  physKeysDown.clear();
+  if(modChanged) syncAllMods();
+}
+function onPhysKeyDown(e){
+  if(!physKbEnabled) return;
+  const tag = (e.target && e.target.tagName) ? e.target.tagName.toUpperCase() : "";
+  if(tag==="INPUT" || tag==="TEXTAREA" || tag==="SELECT" || (e.target && e.target.isContentEditable)) return;
+  const m = mapDomKeyToHid(e);
+  if(!m) return;
+  e.preventDefault();
+  if(m.mod){
+    if(!physMods.has(m.mod)){ physMods.add(m.mod); syncAllMods(); }
+    return;
+  }
+  if(e.repeat) return;
+  physKeysDown.add(m.key);
+  api("/api/hid/key",{method:"POST",headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({key:m.key,type:"down"})});
+}
+function onPhysKeyUp(e){
+  if(!physKbEnabled) return;
+  const m = mapDomKeyToHid(e);
+  if(!m) return;
+  if(m.mod){
+    if(physMods.has(m.mod)){ physMods.delete(m.mod); syncAllMods(); }
+    return;
+  }
+  if(physKeysDown.has(m.key)){
+    physKeysDown.delete(m.key);
+    api("/api/hid/key",{method:"POST",headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({key:m.key,type:"up"})});
+  }
+}
+function attachPhysKb(){
+  if(_physKbAttached) return;
+  window.addEventListener("keydown", onPhysKeyDown);
+  window.addEventListener("keyup", onPhysKeyUp);
+  window.addEventListener("blur", releaseAllPhysInput);
+  _physKbAttached = true;
+}
+function detachPhysKb(){
+  if(!_physKbAttached) return;
+  releaseAllPhysInput();
+  window.removeEventListener("keydown", onPhysKeyDown);
+  window.removeEventListener("keyup", onPhysKeyUp);
+  window.removeEventListener("blur", releaseAllPhysInput);
+  _physKbAttached = false;
+}
+function setPhysKb(on){
+  physKbEnabled = !!on;
+  if(!physKbEnabled) releaseAllPhysInput();
+}
+
 function controlView(){
   clearInterval(ctrlTimer);
   let kbHtml="";
@@ -739,7 +831,13 @@ function controlView(){
     kbHtml+='</div>';
   }
   view.innerHTML=`<div class="panel"><h2>${icon("keyboard")} Live Control</h2>
-   <p class="muted">Control the host computer directly. Modifier buttons are sticky.</p>
+   <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:6px">
+     <p class="muted" style="margin:0">Control the host computer directly. Modifier buttons are sticky.</p>
+     <label style="margin:0;display:inline-flex;align-items:center;gap:6px;font-size:12.5px">
+       <input type="checkbox" id="physKbCap" ${physKbEnabled?"checked":""} style="width:auto" onchange="setPhysKb(this.checked)">
+       Capture physical keyboard (PC)
+     </label>
+   </div>
    <div class="live-wrap">
     <div class="live-sec live-kbd" style="flex:1.4;min-width:0">
       <h3 style="font-size:13px;color:var(--muted)">KEYBOARD</h3>
@@ -779,8 +877,9 @@ function controlView(){
       body:JSON.stringify({key:b.dataset.key,type:"tap"})});
   });
   document.querySelectorAll("#mods .mod").forEach(b=>{
-    b.onclick=()=>{ toggleMod(b.dataset.mod); b.classList.toggle("held"); };
+    b.onclick=()=>{ toggleMod(b.dataset.mod); };
   });
+  attachPhysKb();
   setupPad();
   setupBall();
   document.querySelectorAll("[data-btn]").forEach(b=>{
@@ -798,8 +897,7 @@ function setMouseMode(m){
 }
 function toggleMod(m){
   heldMods.has(m)?heldMods.delete(m):heldMods.add(m);
-  api("/api/hid/mods",{method:"POST",headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({mods:[...heldMods]})});
+  syncAllMods();
 }
 /* touchpad: delta streaming */
 let mQueue={dx:0,dy:0}, mT=null;
@@ -1497,7 +1595,20 @@ function settingsView(){
   </div>
   <div class="setcard" style="margin-top:14px;border-color:var(--err)">
   <div class="setcard"><h3>${icon("gear")} Firmware Update (OTA)</h3>
-    <p class="desc">Flash a new firmware .bin over the air. The device writes it to the second app slot and reboots into it. If the new firmware crashes 3 times, safe mode rescues you — but pick builds carefully.</p>
+    <p class="desc">Update directly from the cloud (downloads to SD card, verifies SHA-256, and flashes automatically) or upload local .bin files.</p>
+    <div style="padding:10px;background:var(--bg2);border:1px solid var(--border);border-radius:8px;margin-bottom:12px">
+      <div style="font-weight:600;font-size:13px;margin-bottom:6px">Cloud Update (GitHub)</div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <button class="small" id="cloudChkBtn" onclick="cloudOtaCheck()">Check for Updates</button>
+        <button class="small primary" id="cloudAllBtn" onclick="cloudOtaStart('both')">Update All (Firmware + Web UI)</button>
+        <button class="small" id="cloudFwBtn" onclick="cloudOtaStart('firmware')">Firmware Only</button>
+        <button class="small" id="cloudFsBtn" onclick="cloudOtaStart('webui')">Web UI Only</button>
+      </div>
+      <div id="cloudOtaInfo" class="muted" style="font-size:12px;margin-top:6px">Requires LAN WiFi with internet access and a Micro-SD card.</div>
+      <div id="cloudOtaBarWrap" style="display:none;margin-top:6px;height:6px;background:var(--bg);border-radius:4px;overflow:hidden">
+        <div id="cloudOtaBar" style="height:100%;width:0%;background:var(--accent);transition:width .2s"></div>
+      </div>
+    </div>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
       <input type="file" id="otaFile" accept=".bin" style="max-width:260px">
       <button class="small primary" id="otaBtn" onclick="otaUpload()">Upload & flash</button>
@@ -1701,6 +1812,80 @@ function fsUpload(){
 async function cfgExport(){
   const r=await jpost("/api/config/export",{});
   r.ok ? toast("Backup written to /backup.enc") : toast(r.error||"export failed","err");
+}
+let cloudOtaTimer=null;
+function setCloudBtnsDisabled(dis){
+  ["cloudChkBtn","cloudAllBtn","cloudFwBtn","cloudFsBtn"].forEach(id=>{
+    const b=$("#"+id); if(b) b.disabled=dis;
+  });
+}
+async function cloudOtaCheck(){
+  const info=$("#cloudOtaInfo");
+  setCloudBtnsDisabled(true);
+  if(info) info.textContent="Checking GitHub for latest build...";
+  try{
+    const r=await api("/api/ota/cloud/check");
+    if(!r.ok){
+      if(info) info.textContent="Check failed: "+(r.error||"unknown error");
+      toast(r.error||"Cloud check failed","err");
+    }else{
+      const status = r.updateAvailable ? "Update available!" : "Already up to date.";
+      if(info) info.textContent=`${status} Latest ${r.version||""} (FW ${r.fwSha}, UI ${r.fsSha})${r.sdReady?"":" — SD card not detected"}`;
+      toast(status);
+    }
+  }catch(e){
+    if(info) info.textContent="Check failed (network error)";
+    toast("Cloud check failed","err");
+  }
+  setCloudBtnsDisabled(false);
+}
+async function cloudOtaStart(target){
+  const label = target==="both"?"Firmware + Web UI":(target==="firmware"?"Firmware":"Web UI");
+  if(!(await confirmModal(`Download and flash latest ${label} from GitHub?\nDo not unplug the device during the update.`))) return;
+  const info=$("#cloudOtaInfo"), wrap=$("#cloudOtaBarWrap"), bar=$("#cloudOtaBar");
+  setCloudBtnsDisabled(true);
+  if(wrap) wrap.style.display="";
+  if(bar) bar.style.width="0%";
+  if(info) info.textContent="Starting cloud update...";
+  try{
+    const r=await jpost("/api/ota/cloud/update",{target});
+    if(!r.ok){
+      setCloudBtnsDisabled(false);
+      if(wrap) wrap.style.display="none";
+      if(info) info.textContent="Error: "+(r.error||"failed to start");
+      return toast(r.error||"Cloud update failed","err");
+    }
+    clearInterval(cloudOtaTimer);
+    cloudOtaTimer=setInterval(cloudOtaPoll, 700);
+  }catch(e){
+    setCloudBtnsDisabled(false);
+    if(wrap) wrap.style.display="none";
+    toast("Cloud update request failed","err");
+  }
+}
+async function cloudOtaPoll(){
+  try{
+    const s=await api("/api/ota/cloud/status");
+    const info=$("#cloudOtaInfo"), wrap=$("#cloudOtaBarWrap"), bar=$("#cloudOtaBar");
+    if(info) info.textContent = s.error ? ("Error: "+s.error) : (s.stage||"Updating...");
+    if(bar) bar.style.width = Math.max(0, Math.min(100, s.progress||0)) + "%";
+    if(s.error){
+      clearInterval(cloudOtaTimer); cloudOtaTimer=null;
+      setCloudBtnsDisabled(false);
+      toast("Cloud update failed: "+s.error,"err");
+    }else if(s.done){
+      clearInterval(cloudOtaTimer); cloudOtaTimer=null;
+      setCloudBtnsDisabled(false);
+      toast(s.rebooting ? "Update complete — rebooting..." : "Web UI updated!");
+      setTimeout(()=>location.reload(), s.rebooting ? 7000 : 1500);
+    }else if(!s.running){
+      clearInterval(cloudOtaTimer); cloudOtaTimer=null;
+      setCloudBtnsDisabled(false);
+      if(wrap) wrap.style.display="none";
+    }
+  }catch(e){
+    // Device may have just rebooted after flashing firmware
+  }
 }
 async function otaUpload(){
   const f=$("#otaFile").files[0];
@@ -2573,7 +2758,8 @@ function buildNav(){
     + `<a href="#" id="logout" style="color:var(--err)">${icon("logout")} Logout</a>`;
 }
 function route(){
-  clearInterval(statusTimer); clearInterval(evilTimer); clearInterval(ctrlTimer); clearInterval(irTimer); clearInterval(bleTimer);
+  clearInterval(statusTimer); clearInterval(evilTimer); clearInterval(ctrlTimer); clearInterval(irTimer); clearInterval(bleTimer); clearInterval(cloudOtaTimer);
+  detachPhysKb();
   const h=(location.hash||"#tools").slice(1);
   document.querySelectorAll("#nav a").forEach(a=>a.classList.toggle("active",a.dataset.h===h));
   const navEntry=NAV.find(([id])=>id===h)||NAV[0];

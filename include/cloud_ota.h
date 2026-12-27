@@ -1,0 +1,20 @@
+#pragma once
+#include <Arduino.h>
+
+namespace cloudota {
+
+// Fetch manifest.json from GitHub Pages and compare against installed hashes.
+// Returns JSON string for GET /api/ota/cloud/check.
+String checkJson();
+
+// Start asynchronous Cloud OTA update (downloads to SD card, verifies SHA-256,
+// then flashes LittleFS and/or Firmware). target: "both" | "firmware" | "webui".
+bool startUpdate(const String& target, String& errOut);
+
+// Current async update status JSON for GET /api/ota/cloud/status.
+String statusJson();
+
+// True while a cloud update task is active.
+bool isRunning();
+
+} // namespace cloudota
