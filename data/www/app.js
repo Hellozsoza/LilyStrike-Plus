@@ -2317,7 +2317,12 @@ function uploadMediaBlob(name, blob, onProg){
       if(xhr.status===200){
         let res={}; try{ res=JSON.parse(xhr.responseText); }catch{}
         resolve(res);
-      }else reject(new Error(xhr.responseText.slice(0,120)||("HTTP "+xhr.status)));
+      }else{
+        let msg="HTTP "+xhr.status;
+        try{ const j=JSON.parse(xhr.responseText); if(j && j.error) msg=j.error; }
+        catch{ if(xhr.responseText) msg=xhr.responseText.slice(0,160); }
+        reject(new Error(msg));
+      }
     };
     xhr.onerror=()=>reject(new Error("Network error"));
     xhr.send(blob);

@@ -2029,23 +2029,73 @@ void setupRoutes() {
     static bool   s_mUseLfs = false;
     static String s_mPath;
     static size_t s_mWritten = 0;
+    static size_t s_mExpected = 0;
+    static int    s_mErrCode = 400;
+    static String s_mErrMsg;
     mediaUp->onBody([](AsyncWebServerRequest* r, uint8_t* d, size_t len, size_t index, size_t total) {
         if (index == 0) {
-            s_mActive = false; s_mWritten = 0;
-            if (!r->hasHeader("Cookie")) return;
+            s_mActive = false; s_mWritten = 0; s_mExpected = total;
+            s_mErrCode = 400; s_mErrMsg = "";
+            if (!r->hasHeader("Cookie")) {
+                s_mErrCode = 401; s_mErrMsg = "Not logged in (missing session cookie)"; return;
+            }
             const AsyncWebHeader* h = r->getHeader("Cookie");
-            if (!h) return;
+            if (!h) {
+                s_mErrCode = 401; s_mErrMsg = "Not logged in (missing session cookie)"; return;
+            }
             String c = h->value(); int p = c.indexOf("sid=");
-            if (p < 0) return;
+            if (p < 0) {
+                s_mErrCode = 401; s_mErrMsg = "Not logged in (no session token)"; return;
+            }
             String tok = c.substring(p + 4); int e = tok.indexOf(';');
             if (e >= 0) tok = tok.substring(0, e); tok.trim();
-            if (!sessionActive(tok)) return;
+            if (!sessionActive(tok)) {
+                s_mErrCode = 401; s_mErrMsg = "Session expired — please log in again"; return;
+            }
             String nm = r->hasParam("name") ? r->getParam("name")->value() : String("image.png");
-            if (!media::isImageFile(nm) || total == 0 || total > 2 * 1024 * 1024) return;
+            if (!media::isImageFile(nm)) {
+                s_mErrCode = 400; s_mErrMsg = "Unsupported file type '" + nm + "' (only PNG, JPG, GIF allowed)"; return;
+            }
+            if (total == 0) {
+                s_mErrCode = 400; s_mErrMsg = "Empty file (0 bytes received)"; return;
+            }
+            if (total > 2 * 1024 * 1024) {
+                s_mErrCode = 413;
+                s_mErrMsg = "File too large (" + String((total + 1023) / 1024) + " KB; max 2048 KB)";
+                return;
+            }
             s_mPath = media::targetPathForUpload(nm, s_mUseLfs);
+            if (!s_mUseLfs && msc::active()) {
+                s_mErrCode = 409;
+                s_mErrMsg = "SD card is busy (USB Mass Storage is enabled)";
+                return;
+            }
+            if (s_mUseLfs) {
+                size_t lfsTot = LittleFS.totalBytes(), lfsUsed = LittleFS.usedBytes();
+                size_t freeB = (lfsTot > lfsUsed) ? (lfsTot - lfsUsed) : 0;
+                if (total > freeB) {
+                    s_mErrCode = 507;
+                    s_mErrMsg = "Not enough LittleFS space (" + String((total + 1023) / 1024) +
+                                " KB needed, " + String(freeB / 1024) + " KB free — insert an SD card)";
+                    return;
+                }
+            } else {
+                uint64_t freeB = hw::sdFreeBytes();
+                if (freeB > 0 && total > freeB) {
+                    s_mErrCode = 507;
+                    s_mErrMsg = "Not enough SD card space (" + String((total + 1023) / 1024) +
+                                " KB needed, " + String((uint32_t)(freeB / 1024)) + " KB free)";
+                    return;
+                }
+            }
             if (!s_mUseLfs) sdLock();
             s_mFile = s_mUseLfs ? LittleFS.open(s_mPath, FILE_WRITE) : SD_MMC.open(s_mPath, FILE_WRITE);
-            if (!s_mFile) { if (!s_mUseLfs) sdUnlock(); return; }
+            if (!s_mFile) {
+                if (!s_mUseLfs) sdUnlock();
+                s_mErrCode = 500;
+                s_mErrMsg = "Failed to create '" + s_mPath + "' on " + (s_mUseLfs ? "LittleFS" : "SD card");
+                return;
+            }
             s_mActive = true;
         }
         if (s_mActive && s_mFile) {
@@ -2055,9 +2105,24 @@ void setupRoutes() {
     mediaUp->onRequest([](AsyncWebServerRequest* r) {
         bool ok = s_mActive;
         if (s_mFile) s_mFile.close();
+        if (ok && s_mExpected > 0 && s_mWritten < s_mExpected) {
+            ok = false;
+            if (s_mUseLfs) LittleFS.remove(s_mPath);
+            else           SD_MMC.remove(s_mPath);
+            s_mErrCode = 507;
+            s_mErrMsg = "Incomplete write to " + String(s_mUseLfs ? "LittleFS" : "SD card") +
+                        " (" + String(s_mWritten / 1024) + "/" + String((s_mExpected + 1023) / 1024) +
+                        " KB — storage full or I/O error)";
+        }
         if (s_mActive && !s_mUseLfs) sdUnlock();
         s_mActive = false;
-        if (!ok) { r->send(400, "application/json", "{\"ok\":false,\"error\":\"upload rejected (auth/type/size)\"}"); return; }
+        if (!ok) {
+            String msg = s_mErrMsg.length() ? s_mErrMsg : String("Empty upload (no file body received)");
+            int code = s_mErrMsg.length() ? s_mErrCode : 400;
+            logLine("media: upload rejected (" + String(code) + "): " + msg);
+            r->send(code, "application/json", "{\"ok\":false,\"error\":\"" + jesc(msg) + "\"}");
+            return;
+        }
         String retPath = (s_mUseLfs ? "lfs:" : "") + s_mPath;
         logLine("media: uploaded " + retPath + " (" + String(s_mWritten) + "B)");
         r->send(200, "application/json", "{\"ok\":true,\"path\":\"" + retPath + "\",\"size\":" + String(s_mWritten) + "}");
