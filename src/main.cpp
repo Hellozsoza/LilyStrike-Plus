@@ -19,6 +19,7 @@
 #include "media.h"
 #include "ble_hid.h"
 #include "ble_app.h"
+#include "cloud_ota.h"
 #include <esp_ota_ops.h>
 #include "pins.h"
 #include "ducky.h"
@@ -156,6 +157,7 @@ void setup() {
     detectos::initHook();
     ir::init();
     media::init();
+    cloudota::initTlsAllocator();
     blehid::init();
 
     // USB HID device presence detection:

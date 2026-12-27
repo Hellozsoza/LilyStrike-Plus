@@ -34,27 +34,38 @@ static constexpr const char* BASE_URL      = "https://hellozsoza.github.io/LilyS
 static constexpr const char* TMP_FS_PATH   = "/ota_littlefs.bin";
 static constexpr const char* TMP_FW_PATH   = "/ota_firmware.bin";
 
-static bool s_mbedtlsPsramInit = false;
+static bool s_mbedtlsAllocInit = false;
+static constexpr size_t DRAM_RESERVE_BYTES = 24 * 1024; // keep headroom for WiFi/BLE/DMA
 
-static void* psramMbedtlsCalloc(size_t n, size_t size) {
+static void* dramOverflowCalloc(size_t n, size_t size) {
+    if (n != 0 && size > SIZE_MAX / n) return nullptr;
+    size_t total = n * size;
     void* p = nullptr;
-    if (psramFound()) {
+
+    // Try fast internal DRAM first when enough headroom remains
+    size_t freeDram = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (freeDram > total + DRAM_RESERVE_BYTES) {
+        p = heap_caps_calloc(n, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    }
+    // Overflow into PSRAM if internal DRAM was tight or allocation failed
+    if (!p && psramFound()) {
         p = heap_caps_calloc(n, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     }
+    // Final fallback to internal DRAM (e.g. non-PSRAM boards)
     if (!p) {
         p = heap_caps_calloc(n, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     }
     return p;
 }
 
-static void psramMbedtlsFree(void* ptr) {
+static void dramOverflowFree(void* ptr) {
     heap_caps_free(ptr);
 }
 
 static void ensureTlsPsramAllocator() {
-    if (!s_mbedtlsPsramInit) {
-        mbedtls_platform_set_calloc_free(psramMbedtlsCalloc, psramMbedtlsFree);
-        s_mbedtlsPsramInit = true;
+    if (!s_mbedtlsAllocInit) {
+        mbedtls_platform_set_calloc_free(dramOverflowCalloc, dramOverflowFree);
+        s_mbedtlsAllocInit = true;
     }
 }
 
@@ -525,6 +536,10 @@ static void updateTask(void* arg) {
 }
 
 } // anonymous namespace
+
+void initTlsAllocator() {
+    ensureTlsPsramAllocator();
+}
 
 String checkJson() {
     JsonDocument doc;

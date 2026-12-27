@@ -3,6 +3,9 @@
 
 namespace cloudota {
 
+// Register internal-DRAM-first, PSRAM-overflow allocator for mbedTLS.
+void initTlsAllocator();
+
 // Fetch manifest.json from GitHub Pages and compare against installed hashes.
 // Returns JSON string for GET /api/ota/cloud/check.
 String checkJson();

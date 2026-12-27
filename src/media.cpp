@@ -29,11 +29,17 @@ static volatile bool s_gifStop = false;
 static volatile bool s_gifRunning = false;
 static TaskHandle_t s_gifTask = nullptr;
 
-// Helper: allocate preferring PSRAM on T-Dongle S3 Plus, falling back to SRAM.
+// Helper: use fast internal DRAM first (keeping 32 KB headroom for WiFi/BLE/DMA),
+// and overflow cleanly into PSRAM when DRAM is not enough.
 static void* mediaAlloc(size_t bytes) {
+    static constexpr size_t DRAM_RESERVE = 32 * 1024;
     void* p = nullptr;
+    size_t freeDram = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (freeDram > bytes + DRAM_RESERVE) {
+        p = heap_caps_malloc(bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    }
 #if defined(BOARD_HAS_PSRAM)
-    if (psramFound()) {
+    if (!p && psramFound()) {
         p = heap_caps_malloc(bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     }
 #endif
