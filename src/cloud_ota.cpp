@@ -19,7 +19,9 @@
 #include <Update.h>
 #include <ArduinoJson.h>
 #include <esp_partition.h>
+#include <esp_heap_caps.h>
 #include <mbedtls/sha256.h>
+#include <mbedtls/platform.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 
@@ -27,9 +29,34 @@ namespace cloudota {
 
 namespace {
 
-static constexpr const char* BASE_URL     = "https://hellozsoza.github.io/LilyStrike-Plus/flasher/";
-static constexpr const char* TMP_FS_PATH  = "/ota_littlefs.bin";
-static constexpr const char* TMP_FW_PATH  = "/ota_firmware.bin";
+static constexpr const char* MANIFEST_HOST = "hellozsoza.github.io";
+static constexpr const char* BASE_URL      = "https://hellozsoza.github.io/LilyStrike-Plus/flasher/";
+static constexpr const char* TMP_FS_PATH   = "/ota_littlefs.bin";
+static constexpr const char* TMP_FW_PATH   = "/ota_firmware.bin";
+
+static bool s_mbedtlsPsramInit = false;
+
+static void* psramMbedtlsCalloc(size_t n, size_t size) {
+    void* p = nullptr;
+    if (psramFound()) {
+        p = heap_caps_calloc(n, size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    }
+    if (!p) {
+        p = heap_caps_calloc(n, size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    }
+    return p;
+}
+
+static void psramMbedtlsFree(void* ptr) {
+    heap_caps_free(ptr);
+}
+
+static void ensureTlsPsramAllocator() {
+    if (!s_mbedtlsPsramInit) {
+        mbedtls_platform_set_calloc_free(psramMbedtlsCalloc, psramMbedtlsFree);
+        s_mbedtlsPsramInit = true;
+    }
+}
 
 static SemaphoreHandle_t s_mtx = nullptr;
 static volatile bool s_running = false;
@@ -77,11 +104,23 @@ struct ManifestInfo {
 
 static ManifestInfo fetchManifest() {
     ManifestInfo m;
+    ensureTlsPsramAllocator();
+
+    IPAddress resolvedIp;
+    if (!WiFi.hostByName(MANIFEST_HOST, resolvedIp)) {
+        m.error = "DNS lookup failed for " + String(MANIFEST_HOST) +
+                  " (DNS " + WiFi.dnsIP().toString() + ")";
+        return m;
+    }
+
     WiFiClientSecure client;
     client.setInsecure();
+    client.setHandshakeTimeout(15);
     HTTPClient http;
     http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+    http.setConnectTimeout(15000);
     http.setTimeout(15000);
+    http.useHTTP10(true);
     // Add cache-buster query so CDN/proxies always return fresh manifest.json
     String url = String(BASE_URL) + "manifest.json?t=" + String(millis());
     if (!http.begin(client, url)) {
@@ -90,7 +129,16 @@ static ManifestInfo fetchManifest() {
     }
     int code = http.GET();
     if (code != 200) {
-        m.error = "Manifest HTTP " + String(code);
+        char tlsBuf[96] = {0};
+        int tlsErr = client.lastError(tlsBuf, sizeof(tlsBuf) - 1);
+        String detail = "Manifest HTTP " + String(code);
+        if (code < 0) detail += " (" + http.errorToString(code) + ")";
+        if (tlsErr != 0) {
+            detail += " | TLS " + String(tlsErr);
+            if (tlsBuf[0]) detail += ": " + String(tlsBuf);
+        }
+        detail += " [heap=" + String(ESP.getFreeHeap() / 1024) + "KB]";
+        m.error = detail;
         http.end();
         return m;
     }
@@ -118,6 +166,39 @@ static ManifestInfo fetchManifest() {
     return m;
 }
 
+struct CheckTaskCtx {
+    ManifestInfo      result;
+    SemaphoreHandle_t doneSem;
+};
+
+static void fetchManifestWorker(void* arg) {
+    auto* ctx = (CheckTaskCtx*)arg;
+    ctx->result = fetchManifest();
+    xSemaphoreGive(ctx->doneSem);
+    vTaskDelete(nullptr);
+}
+
+static ManifestInfo fetchManifestSafe() {
+    auto* ctx = new CheckTaskCtx();
+    ctx->doneSem = xSemaphoreCreateBinary();
+    if (!ctx->doneSem ||
+        xTaskCreatePinnedToCore(fetchManifestWorker, "ota_chk", 12288, ctx, 1, nullptr, 0) != pdPASS) {
+        if (ctx->doneSem) vSemaphoreDelete(ctx->doneSem);
+        delete ctx;
+        return fetchManifest();
+    }
+    ManifestInfo out;
+    if (xSemaphoreTake(ctx->doneSem, pdMS_TO_TICKS(22000)) == pdTRUE) {
+        out = ctx->result;
+        vSemaphoreDelete(ctx->doneSem);
+        delete ctx;
+    } else {
+        out.error = "Manifest check timed out";
+        // Do not delete ctx while worker could still touch it; leak only on hard timeout
+    }
+    return out;
+}
+
 static String shaToHex(const uint8_t digest[32]) {
     static const char HEXC[] = "0123456789abcdef";
     char out[65];
@@ -134,12 +215,16 @@ static bool downloadToSd(const String& filename, const char* sdPath,
                          String& errOut) {
     setState("Downloading " + label + "...", 0);
     if (SD_MMC.exists(sdPath)) SD_MMC.remove(sdPath);
+    ensureTlsPsramAllocator();
 
     WiFiClientSecure client;
     client.setInsecure();
+    client.setHandshakeTimeout(15);
     HTTPClient http;
     http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+    http.setConnectTimeout(15000);
     http.setTimeout(25000);
+    http.useHTTP10(true);
     String url = String(BASE_URL) + filename + "?t=" + String(millis());
     if (!http.begin(client, url)) {
         errOut = "HTTPS begin failed for " + filename;
@@ -147,7 +232,14 @@ static bool downloadToSd(const String& filename, const char* sdPath,
     }
     int code = http.GET();
     if (code != 200) {
+        char tlsBuf[96] = {0};
+        int tlsErr = client.lastError(tlsBuf, sizeof(tlsBuf) - 1);
         errOut = filename + " HTTP " + String(code);
+        if (code < 0) errOut += " (" + http.errorToString(code) + ")";
+        if (tlsErr != 0) {
+            errOut += " | TLS " + String(tlsErr);
+            if (tlsBuf[0]) errOut += ": " + String(tlsBuf);
+        }
         http.end();
         return false;
     }
@@ -442,7 +534,7 @@ String checkJson() {
         String out; serializeJson(doc, out); return out;
     }
 
-    ManifestInfo m = fetchManifest();
+    ManifestInfo m = fetchManifestSafe();
     if (!m.ok) {
         doc["ok"] = false;
         doc["error"] = m.error;
@@ -494,7 +586,7 @@ bool startUpdate(const String& target, String& errOut) {
     s_running = true;
     setState("Starting cloud update...", 0);
     auto* args = new TaskArgs{t};
-    if (xTaskCreatePinnedToCore(updateTask, "cloud_ota", 10240, args, 1, nullptr, 0) != pdPASS) {
+    if (xTaskCreatePinnedToCore(updateTask, "cloud_ota", 12288, args, 1, nullptr, 0) != pdPASS) {
         delete args;
         s_running = false;
         errOut = "Failed to start update task";

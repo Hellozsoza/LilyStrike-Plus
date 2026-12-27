@@ -25,7 +25,7 @@
         {
           "path": "firmware.bin",
           "offset": 65536,
-          "sha256": "abee65a8f5e17a12c9c56fa5ed3101c4223ac6378701d4d9eefbc6c8f21172e2"
+          "sha256": "99c6e3d0d5703dc56865c1a859cd2bce2157ab06cb2558c7dc8ddf771e70ad60"
         },
         {
           "path": "littlefs.bin",
