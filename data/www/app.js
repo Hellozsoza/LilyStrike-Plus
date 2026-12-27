@@ -2104,11 +2104,17 @@ async function scrSendText(){
 async function showMediaFile(path){
   try{
     const r=await jpost("/api/media/show",{path});
-    r.ok ? toast("Displaying "+path) : toast(r.error||"Failed to display image","err");
+    if(r.ok){
+      window._mediaCurrent=path;
+      const now=$("#mediaNow");
+      if(now) now.textContent=`Currently showing: ${path}${/\.gif$/i.test(path)?" (playing GIF)":""}`;
+      toast("Displaying "+path);
+    }else toast(r.error||"Failed to display image","err");
   }catch(e){ toast("Failed to display image","err"); }
 }
 async function mediaStop(){
   await jpost("/api/media/stop",{});
+  window._mediaCurrent="";
   toast("Playback stopped");
   mediaRefresh();
 }
@@ -2118,22 +2124,121 @@ async function mediaDelete(path){
   toast("Deleted "+path);
   mediaRefresh();
 }
+const GIF_MODE_META={
+  fps:{order:0, label:"High Framerate (80×40)", short:"High FPS"},
+  mid:{order:1, label:"Balanced (120×60)", short:"Balanced"},
+  hq: {order:2, label:"High Quality (160×80)", short:"High Quality"}
+};
+function onGifGroupInput(gi, val){
+  const g=(window._gifGroups||[])[gi]; if(!g) return;
+  const m=g.modes[+val]||g.modes[0];
+  const lbl=$("#gifGLbl_"+gi), sz=$("#gifGSize_"+gi);
+  if(lbl) lbl.textContent=m.label;
+  if(sz) sz.textContent=`${(m.file.size/1024).toFixed(1)} KB · ${g.storage}`;
+}
+function onGifGroupChange(gi, val){
+  onGifGroupInput(gi, val);
+  const g=(window._gifGroups||[])[gi]; if(!g) return;
+  const cur=window._mediaCurrent||"";
+  if(g.modes.some(m=>m.file.path===cur)) showGifGroup(gi);
+}
+async function showGifGroup(gi){
+  const g=(window._gifGroups||[])[gi]; if(!g) return;
+  const sl=$("#gifGSl_"+gi);
+  const m=g.modes[+(sl?.value??0)]||g.modes[0];
+  await showMediaFile(m.file.path);
+}
+async function deleteGifGroup(gi){
+  const g=(window._gifGroups||[])[gi]; if(!g) return;
+  if(!(await confirmModal(`Delete ${g.base}.gif (${g.modes.length} saved modes)?`))) return;
+  for(const m of g.modes){
+    await api("/api/media?path="+encodeURIComponent(m.file.path),{method:"DELETE"});
+  }
+  toast(`Deleted ${g.base}.gif`);
+  mediaRefresh();
+}
 async function mediaRefresh(){
   try{
     const r=await api("/api/media");
     scrUpdateRotUI(r.rotation??3, r.width??160, r.height??80);
+    window._mediaCurrent=r.current||"";
     const now=$("#mediaNow");
     if(now) now.textContent=r.current?`Currently showing: ${r.current}${r.playing?" (playing GIF)":""}`:"No image currently displayed";
     const list=$("#mediaList"); if(!list)return;
     const files=r.files||[];
     if(!files.length){ list.innerHTML=`<div class="muted" style="font-size:12.5px">No PNG, JPG, or GIF files found yet. Upload one above!</div>`; return; }
-    list.innerHTML=files.map(f=>`<div class="media-row">
-      <span class="m-tag">${esc(f.type||"img")}</span>
-      <span class="m-name">${esc(f.name)}</span>
-      <span class="muted" style="font-size:11.5px">${(f.size/1024).toFixed(1)} KB · ${esc(f.storage||"sd")}</span>
-      <button class="small primary" onclick="showMediaFile('${esc(f.path)}')">Show</button>
-      <button class="small danger" onclick="mediaDelete('${esc(f.path)}')">Delete</button>
-    </div>`).join("");
+
+    // Group *_fps.gif / *_mid.gif / *_hq.gif variants so the user can pick
+    // quality/framerate with a slider whenever displaying a GIF later.
+    const groups=new Map();
+    const order=[];
+    for(const f of files){
+      const match=/^(.*)_(fps|mid|hq)\.gif$/i.exec(f.name||"");
+      if(match){
+        const base=match[1], mode=match[2].toLowerCase(), st=f.storage||"sd";
+        const key=st+"::"+base.toLowerCase();
+        if(!groups.has(key)){
+          const g={kind:"gifgroup", base, storage:st, byMode:{}};
+          groups.set(key, g);
+          order.push(g);
+        }
+        groups.get(key).byMode[mode]=f;
+      }else{
+        order.push({kind:"single", file:f});
+      }
+    }
+
+    const gifGroups=[];
+    const cur=r.current||"";
+    list.innerHTML=order.map(item=>{
+      if(item.kind==="gifgroup"){
+        const modes=["fps","mid","hq"].filter(k=>item.byMode[k]).map(k=>({
+          key:k, label:GIF_MODE_META[k].label, short:GIF_MODE_META[k].short, file:item.byMode[k]
+        }));
+        if(modes.length===1){
+          const f=modes[0].file;
+          return `<div class="media-row">
+            <span class="m-tag">${esc(f.type||"gif")}</span>
+            <span class="m-name">${esc(f.name)}</span>
+            <span class="muted" style="font-size:11.5px">${(f.size/1024).toFixed(1)} KB · ${esc(f.storage||"sd")}</span>
+            <button class="small primary" onclick="showMediaFile('${esc(f.path)}')">Show</button>
+            <button class="small danger" onclick="mediaDelete('${esc(f.path)}')">Delete</button>
+          </div>`;
+        }
+        const gi=gifGroups.length;
+        gifGroups.push({base:item.base, storage:item.storage, modes});
+        let initIdx=modes.findIndex(m=>m.file.path===cur);
+        if(initIdx<0) initIdx=modes.findIndex(m=>m.key==="mid");
+        if(initIdx<0) initIdx=0;
+        const sel=modes[initIdx];
+        const leftLbl=modes[0].short, rightLbl=modes[modes.length-1].short;
+        return `<div class="media-row">
+          <span class="m-tag">gif</span>
+          <span class="m-name">${esc(item.base)}.gif</span>
+          <span id="gifGSize_${gi}" class="muted" style="font-size:11.5px">${(sel.file.size/1024).toFixed(1)} KB · ${esc(item.storage)}</span>
+          <button class="small primary" onclick="showGifGroup(${gi})">Show</button>
+          <button class="small danger" onclick="deleteGifGroup(${gi})">Delete</button>
+          <div class="gif-pick">
+            <div class="gif-pick-hdr">
+              <span class="muted">${esc(leftLbl)}</span>
+              <span id="gifGLbl_${gi}" style="color:var(--accent)">${esc(sel.label)}</span>
+              <span class="muted">${esc(rightLbl)}</span>
+            </div>
+            <input type="range" id="gifGSl_${gi}" min="0" max="${modes.length-1}" step="1" value="${initIdx}"
+              oninput="onGifGroupInput(${gi}, this.value)" onchange="onGifGroupChange(${gi}, this.value)">
+          </div>
+        </div>`;
+      }
+      const f=item.file;
+      return `<div class="media-row">
+        <span class="m-tag">${esc(f.type||"img")}</span>
+        <span class="m-name">${esc(f.name)}</span>
+        <span class="muted" style="font-size:11.5px">${(f.size/1024).toFixed(1)} KB · ${esc(f.storage||"sd")}</span>
+        <button class="small primary" onclick="showMediaFile('${esc(f.path)}')">Show</button>
+        <button class="small danger" onclick="mediaDelete('${esc(f.path)}')">Delete</button>
+      </div>`;
+    }).join("");
+    window._gifGroups=gifGroups;
   }catch(e){ toast("Could not load media list","err"); }
 }
 async function optimizeMediaImage(f){
@@ -2227,30 +2332,59 @@ async function mediaUpload(){
   btn.disabled=true;
 
   if(/\.gif$/i.test(f.name) && window.GifOpt){
+    const MAX_MEDIA_BYTES=2*1024*1024;
     const chosenIdx=Math.max(0, Math.min(2, +($("#gifMode")?.value??1)));
+    let variants=null;
     try{
       st.textContent="Encoding 3 GIF modes (FPS / Balanced / HQ)...";
       await new Promise(r=>setTimeout(r,20)); // allow UI repaint
-      const variants=await window.GifOpt.encodeGifModes(f);
-      let chosenPath="";
-      for(let i=0;i<variants.length;i++){
-        const v=variants[i];
-        st.textContent=`Uploading ${i+1}/3 (${v.label} · ${(v.blob.size/1024).toFixed(1)} KB)...`;
-        const res=await uploadMediaBlob(v.name, v.blob, pct=>{
-          st.textContent=`Uploading ${i+1}/3 (${v.label}) ${pct}%...`;
-        });
-        if(i===chosenIdx) chosenPath=res.path||("/media/"+v.name);
+      variants=await window.GifOpt.encodeGifModes(f);
+    }catch(e){
+      // Fallback to raw GIF upload only if the GIF decoder itself failed
+      st.textContent="GIF re-encode skipped, uploading original...";
+    }
+    if(variants){
+      const uploaded=[];
+      const skipped=[];
+      const fitList=variants.map((v,idx)=>({v,idx})).filter(({v})=>{
+        if(v.blob.size>MAX_MEDIA_BYTES){
+          skipped.push(`${v.label} (${(v.blob.size/(1024*1024)).toFixed(2)} MB > 2 MB)`);
+          return false;
+        }
+        return true;
+      });
+      for(let k=0;k<fitList.length;k++){
+        const {v,idx}=fitList[k];
+        st.textContent=`Uploading ${k+1}/${fitList.length} (${v.label} · ${(v.blob.size/1024).toFixed(1)} KB)...`;
+        try{
+          const res=await uploadMediaBlob(v.name, v.blob, pct=>{
+            st.textContent=`Uploading ${k+1}/${fitList.length} (${v.label}) ${pct}%...`;
+          });
+          uploaded.push({idx, v, path: res.path||("/media/"+v.name)});
+        }catch(err){
+          skipped.push(`${v.label} (${err.message||"upload error"})`);
+        }
       }
-      const chosen=variants[chosenIdx];
-      st.textContent=`Saved 3 GIF modes; showing ${chosen.label} (${chosen.width}×${chosen.height})`;
-      toast(`Uploaded 3 GIF modes — ${chosen.label} active`);
-      if($("#mediaAutoShow").checked && chosenPath) await showMediaFile(chosenPath);
+      if(!uploaded.length){
+        st.textContent="Upload failed: all GIF modes exceeded the 2 MB limit.";
+        toast("All GIF modes exceeded the 2 MB limit","err");
+        btn.disabled=false;
+        return;
+      }
+      // Prefer the slider-selected mode; if it was skipped for size, pick the
+      // highest-quality mode that fit (closest lower index, else first uploaded).
+      let active=uploaded.find(u=>u.idx===chosenIdx);
+      if(!active){
+        const lower=uploaded.filter(u=>u.idx<chosenIdx);
+        active=lower.length ? lower[lower.length-1] : uploaded[0];
+      }
+      const skipNote=skipped.length ? ` (skipped: ${skipped.join(", ")})` : "";
+      st.textContent=`Saved ${uploaded.length} GIF mode${uploaded.length===1?"":"s"}${skipNote}; showing ${active.v.label} (${active.v.width}×${active.v.height})`;
+      toast(`Uploaded ${uploaded.length} GIF mode${uploaded.length===1?"":"s"} — ${active.v.label} active${skipped.length?" (oversized mode skipped)":""}`);
+      if($("#mediaAutoShow").checked && active.path) await showMediaFile(active.path);
       mediaRefresh();
       btn.disabled=false;
       return;
-    }catch(e){
-      // Fallback to raw GIF upload if a GIF uses an unusual/corrupt structure
-      st.textContent="GIF re-encode skipped, uploading original...";
     }
   }
 

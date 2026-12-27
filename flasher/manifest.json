@@ -30,7 +30,7 @@
         {
           "path": "littlefs.bin",
           "offset": 13172736,
-          "sha256": "0160d30cbb32f3561e9e8bd75c1dca7f92f821f46a0d50ce5dcc97d3b55a8aaa"
+          "sha256": "ea2229630d58328a86eaaeab9653a8f1cdbe4c98c39e978c4cee3744d2abd235"
         }
       ]
     }
