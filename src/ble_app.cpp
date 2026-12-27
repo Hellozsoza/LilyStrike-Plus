@@ -3,6 +3,7 @@
 // ============================================================================
 #include "ble_app.h"
 #include "ble_hid.h"
+#include "ble_remote.h"
 #include "config.h"
 #include "ducky.h"
 #include "hw.h"
@@ -411,9 +412,16 @@ void init() {
     );
     updateInfoChar();
 
+    // Attach BLE HID Peripheral (wireless keyboard + mouse + presentation clicker)
+    bleremote::attachToServer(s_server);
+
     NimBLEAdvertising* adv = NimBLEDevice::getAdvertising();
-    adv->addServiceUUID(UUID_SERVICE);
+    adv->setAppearance(0x03C1); // HID Keyboard appearance
+    adv->addServiceUUID(NimBLEUUID((uint16_t)0x1812)); // HID Service
     adv->setName("LilyStrike-Plus");
+    NimBLEAdvertisementData scanResp;
+    scanResp.addServiceUUID(UUID_SERVICE);
+    adv->setScanResponseData(scanResp);
     adv->enableScanResponse(true);
     adv->start();
 

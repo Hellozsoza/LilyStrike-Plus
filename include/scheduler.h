@@ -25,6 +25,7 @@ std::vector<Entry>& entries();
 void add(const Entry& e);
 bool remove(size_t idx);
 void clearAll();
+void setClock(uint32_t epoch);      // sync RTC clock from browser (works offline)
 void handle();                      // call from loop()
 String statusJson();
 

@@ -2104,9 +2104,39 @@ function irView(){
       <label>Timings (µs)<textarea id="irRaw" rows="3" placeholder="9000, 4500, 560, 560, 560, 1690"></textarea></label>
       <button class="small primary" onclick="irSendRaw()">Send Raw IR</button>
     </div>
+
+    <div class="setcard"><h3>${icon("folder")} Flipper Zero .ir Files</h3>
+      <p class="desc">Load standard Flipper Zero <code>.ir</code> files (parsed &amp; raw) from <code>/ir/</code> on SD card or upload one below. DuckyScript: <code>IR_FLIPPER file.ir Power</code>.</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
+        <input type="file" id="irFlipFile" accept=".ir,.txt" style="width:auto">
+        <button class="small primary" onclick="irUploadFlipper()">Upload .ir</button>
+        <button class="small" onclick="irLoadFlipper()">Refresh</button>
+      </div>
+      <div id="irFlipList" class="media-list" style="margin-bottom:8px"></div>
+      <div id="irFlipSigs" style="display:flex;gap:6px;flex-wrap:wrap"></div>
+    </div>
+
+    <div class="setcard"><h3>${icon("bolt")} IR Macro Scheduler</h3>
+      <p class="desc">Schedule recurring or one-shot IR commands (power-on/off timers for TVs, studio gear, monitors). Works offline once synced with browser clock.</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
+        <button class="small" onclick="syncDeviceClock(true)">Sync Clock from Browser</button>
+        <span id="irSchedClock" class="muted" style="font-size:12px"></span>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <label>Action Spec<input id="irSchedSpec" placeholder="IR:TV:samsung:power or IR:FLIPPER:ac.ir:Power" value="IR:TV:samsung:power"></label>
+        <label>Repeat Every (min, 0 = one-shot)<input id="irSchedInt" type="number" min="0" value="60"></label>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0">
+        <label style="flex:1;min-width:200px">Or One-Shot Date/Time<input id="irSchedAt" type="datetime-local"></label>
+        <button class="small primary" style="margin-top:14px" onclick="irSchedAdd()">Add IR Timer</button>
+      </div>
+      <div id="irSchedList" class="media-list"></div>
+    </div>
   </div>`;
   irLoadBrands();
   irLoadSaved();
+  irLoadFlipper();
+  irSchedLoad();
   irPollTvbg();
   irTimer=setInterval(irPollTvbg, 1000);
 }
@@ -2650,9 +2680,60 @@ function bluetoothView(){
     <div class="setcard"><h3>${icon("folder")} Paired / Saved Devices</h3>
       <div id="bleSavedList" class="media-list"></div>
     </div>
+
+    <div class="setcard"><h3>${icon("keyboard")} BLE HID Remote (Wireless Keyboard, Mouse &amp; Clicker)</h3>
+      <p class="desc">Pair any laptop, tablet, phone, or Smart TV to <b>LilyStrike-Plus</b> over Bluetooth to use it as a wireless keyboard, mouse, or presentation clicker — no USB port required.</p>
+      <div id="bleRemStat" class="muted" style="font-size:12.5px;margin-bottom:8px">Checking BLE HID Peripheral...</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
+        <button class="small primary" onclick="bleRemAct('prev')">◀ Prev Slide</button>
+        <button class="small primary" onclick="bleRemAct('next')">Next Slide ▶</button>
+        <button class="small" onclick="bleRemAct('start')">F5 Start</button>
+        <button class="small" onclick="bleRemAct('black')">Black (B)</button>
+        <button class="small" onclick="bleRemAct('esc')">Esc</button>
+        <button class="small" onclick="bleRemAct('play')">⏯ Play/Pause</button>
+        <button class="small" onclick="bleRemAct('voldown')">Vol −</button>
+        <button class="small" onclick="bleRemAct('volup')">Vol +</button>
+        <button class="small" onclick="bleRemAct('mute')">Mute</button>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+        <input id="bleRemTxt" placeholder="Type text wirelessly over BLE..." style="flex:1;min-width:180px" onkeydown="if(event.key==='Enter')bleRemSendText()">
+        <button class="small primary" onclick="bleRemSendText()">Send Text</button>
+        <button class="small" onclick="bleRemAct('enter')">Enter</button>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+        <span class="muted" style="font-size:12px">Mouse:</span>
+        <button class="small" onclick="bleRemMove(-25,0,0)">◀</button>
+        <button class="small" onclick="bleRemMove(0,-25,0)">▲</button>
+        <button class="small" onclick="bleRemMove(0,25,0)">▼</button>
+        <button class="small" onclick="bleRemMove(25,0,0)">▶</button>
+        <button class="small" onclick="bleRemAct('click')">Left Click</button>
+        <button class="small" onclick="bleRemAct('rclick')">Right Click</button>
+        <button class="small" onclick="bleRemMove(0,0,3)">Scroll ▲</button>
+        <button class="small" onclick="bleRemMove(0,0,-3)">Scroll ▼</button>
+      </div>
+    </div>
+
+    <div class="setcard"><h3>${icon("antenna")} BLE Passive Scanner &amp; Proximity Logger</h3>
+      <p class="desc">Passively listens for nearby BLE advertisements, beacons, AirTags / FindMy, Tile, Samsung SmartTags, and Flipper Zero devices. Logs detections to <code>/ble_scan.csv</code> on SD.</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
+        <button class="small primary" id="bleProxStartBtn" onclick="bleProxStart(false)">Scan 6s</button>
+        <button class="small" id="bleProxContBtn" onclick="bleProxStart(true)">Continuous Monitor</button>
+        <button class="small danger" onclick="bleProxStop()">Stop</button>
+        <button class="small" onclick="bleProxClear()">Clear Table</button>
+        <a class="btn small" href="/api/ble/scanner/csv" download="ble_scan.csv" style="text-decoration:none">Download CSV</a>
+        <button class="small" onclick="bleProxCsvDel()">Wipe CSV</button>
+        <label style="display:flex;align-items:center;gap:5px;font-size:12px">
+          <input type="checkbox" id="bleProxLogSd" checked style="width:auto"> Log to SD
+        </label>
+      </div>
+      <div id="bleProxStat" class="muted" style="font-size:12px;margin-bottom:6px"></div>
+      <div id="bleProxList" class="media-list"></div>
+    </div>
   </div>`;
   bleRefresh();
-  bleTimer=setInterval(bleRefresh, 2000);
+  bleRemRefresh();
+  bleProxRefresh();
+  bleTimer=setInterval(()=>{ bleRefresh(); bleRemRefresh(); bleProxRefresh(); }, 2500);
 }
 async function bleRefresh(){
   try{
@@ -2747,11 +2828,308 @@ async function bleSetAuto(enabled){
   toast("BLE auto-reconnect "+(enabled?"enabled":"disabled"));
 }
 
+/* ==================== FLIPPER .IR + IR MACRO SCHEDULER ================= */
+let irFlipActiveFile="";
+async function irLoadFlipper(){
+  const el=$("#irFlipList"); if(!el) return;
+  try{
+    const r=await api("/api/ir/flipper");
+    const files=r.files||[];
+    el.innerHTML=files.length ? files.map(f=>`<div class="media-row">
+      <span class="m-tag">.ir</span>
+      <span class="m-name">${esc(f.name)}</span>
+      <span class="muted" style="font-size:11.5px">${((f.size||0)/1024).toFixed(1)} KB</span>
+      <button class="small primary" onclick="irOpenFlipper('${esc(f.name)}')">Load Signals</button>
+      <button class="small danger" onclick="irDeleteFlipper('${esc(f.name)}')">Delete</button>
+    </div>`).join("") : `<div class="muted" style="font-size:12.5px">No .ir files in /ir/ yet. Upload any Flipper Zero .ir file above.</div>`;
+  }catch(e){ el.innerHTML=`<div class="muted">Failed to list .ir files</div>`; }
+}
+async function irUploadFlipper(){
+  const inp=$("#irFlipFile");
+  if(!inp||!inp.files||!inp.files[0]) return toast("Pick a .ir file first","err");
+  const f=inp.files[0];
+  const content=await f.text();
+  try{
+    const r=await jpost("/api/ir/flipper/upload",{name:f.name, content});
+    if(r.ok){ toast("Uploaded "+f.name); inp.value=""; irLoadFlipper(); irOpenFlipper(f.name); }
+    else toast(r.error||"Upload failed","err");
+  }catch(e){ toast("Upload failed","err"); }
+}
+async function irOpenFlipper(name){
+  irFlipActiveFile=name;
+  const el=$("#irFlipSigs"); if(!el) return;
+  el.innerHTML=`<span class="muted">Parsing ${esc(name)}...</span>`;
+  try{
+    const r=await api("/api/ir/flipper/signals?file="+encodeURIComponent(name));
+    const sigs=r.signals||[];
+    el.innerHTML=sigs.length
+      ? `<div style="width:100%;font-size:12px;color:var(--muted);margin-bottom:4px"><b>${esc(name)}</b> (${sigs.length} signals):</div>` +
+        sigs.map(s=>`<button class="small" title="${esc(s.type==='parsed'?s.protocol:(s.frequency+'Hz raw'))}" onclick="irSendFlipper('${esc(name)}','${esc(s.name)}')">${esc(s.name)}</button>`).join("")
+      : `<span class="muted">No signals found in ${esc(name)}</span>`;
+  }catch(e){ el.innerHTML=`<span class="muted">Parse error</span>`; }
+}
+async function irSendFlipper(file, signal){
+  try{
+    const r=await jpost("/api/ir/flipper/send",{file, signal});
+    if(r.ok) toast(`IR Sent: ${signal}`);
+    else toast(r.error||"IR send failed","err");
+  }catch(e){ toast("IR send failed","err"); }
+}
+async function irDeleteFlipper(file){
+  if(!confirm("Delete "+file+"?")) return;
+  await fetch("/api/ir/flipper?file="+encodeURIComponent(file),{method:"DELETE"});
+  toast("Deleted "+file);
+  if(irFlipActiveFile===file){ irFlipActiveFile=""; const el=$("#irFlipSigs"); if(el) el.innerHTML=""; }
+  irLoadFlipper();
+}
+
+async function syncDeviceClock(showToast=false){
+  const epoch=Math.floor(Date.now()/1000);
+  try{
+    await jpost("/api/clock/sync",{epoch});
+    if(showToast) toast("Device RTC synced to browser time");
+    return true;
+  }catch(e){ return false; }
+}
+async function irSchedLoad(){
+  const el=$("#irSchedList"); if(!el) return;
+  try{
+    const r=await api("/api/sched");
+    const ck=$("#irSchedClock");
+    if(ck) ck.textContent = r.timeSynced ? ("RTC: "+new Date(r.now*1000).toLocaleTimeString()) : "RTC not synced (click Sync Clock)";
+    const list=(r.entries||[]).map((e,i)=>({...e,_i:i})).filter(e=>(e.script||"").startsWith("IR:"));
+    el.innerHTML=list.length ? list.map(e=>`<div class="media-row">
+      <span class="m-tag">${e.intervalMin>0?`every ${e.intervalMin}m`:"once"}</span>
+      <span class="m-name">${esc(e.script)}</span>
+      <span class="muted" style="font-size:11.5px">${e.atEpoch?new Date(e.atEpoch*1000).toLocaleString():""}</span>
+      <button class="small danger" onclick="irSchedDel(${e._i})">Delete</button>
+    </div>`).join("") : `<div class="muted" style="font-size:12.5px">No scheduled IR macros.</div>`;
+  }catch(e){}
+}
+async function irSchedAdd(){
+  const spec=($("#irSchedSpec")?.value||"").trim();
+  const intervalMin=+($("#irSchedInt")?.value||0);
+  const atVal=$("#irSchedAt")?.value||"";
+  const atEpoch=atVal?Math.floor(new Date(atVal).getTime()/1000):0;
+  if(!spec.startsWith("IR:")) return toast("Spec must start with IR: (e.g. IR:TV:samsung:power)","err");
+  if(intervalMin<=0 && atEpoch<=0) return toast("Set Repeat interval or One-Shot Date/Time","err");
+  await syncDeviceClock(false);
+  const r=await jpost("/api/sched",{script:spec, intervalMin, atEpoch});
+  if(r.ok){ toast("Scheduled IR macro"); irSchedLoad(); }
+  else toast(r.error||"Failed to schedule","err");
+}
+async function irSchedDel(idx){
+  await fetch("/api/sched?idx="+idx,{method:"DELETE"});
+  toast("Removed IR timer");
+  irSchedLoad();
+}
+
+/* ================= BLE HID REMOTE + PASSIVE SCANNER ==================== */
+async function bleRemRefresh(){
+  const st=$("#bleRemStat"); if(!st) return;
+  try{
+    const s=await api("/api/ble/remote/status");
+    st.innerHTML = s.connected
+      ? `<span class="badge ok">Connected (${s.peers} host${s.peers>1?"s":""})</span> Ready to send wireless keys/mouse/clicker.`
+      : `<span class="badge sb">Advertising as ${esc(s.deviceName||"LilyStrike-Plus")}</span> Pair from your laptop/phone/tablet Bluetooth settings.`;
+  }catch(e){}
+}
+async function bleRemAct(action){
+  try{
+    const r=await jpost("/api/ble/remote/action",{action});
+    if(!r.ok) toast(r.error||"No BLE host connected","err");
+  }catch(e){ toast("No BLE host connected","err"); }
+}
+async function bleRemSendText(){
+  const inp=$("#bleRemTxt"); if(!inp||!inp.value) return;
+  try{
+    const r=await jpost("/api/ble/remote/text",{text:inp.value});
+    if(r.ok){ inp.value=""; toast("Sent over BLE"); }
+    else toast(r.error||"No BLE host connected","err");
+  }catch(e){ toast("No BLE host connected","err"); }
+}
+async function bleRemMove(dx,dy,wheel){
+  try{ await jpost("/api/ble/remote/mouse",{buttons:0,dx,dy,wheel}); }catch(e){}
+}
+
+async function bleProxRefresh(){
+  const st=$("#bleProxStat"), el=$("#bleProxList"); if(!st||!el) return;
+  try{
+    const s=await api("/api/ble/scanner/status");
+    st.textContent = `${s.running?(s.continuous?"Monitoring continuously...":"Scanning..."):"Idle"} · ${(s.devices||[]).length} devices · ${s.totalPkts||0} adv packets · ${s.trackerHits||0} tracker alert(s)`;
+    const devs=(s.devices||[]).slice().sort((a,b)=>(b.tracker-a.tracker)||(b.rssi-a.rssi));
+    el.innerHTML=devs.length ? devs.map(d=>`<div class="media-row">
+      <span class="m-tag" style="${d.tracker?'background:var(--err);color:#fff':''}">${esc(d.category||"BLE")}</span>
+      <span class="m-name">${esc(d.name||d.addr)}</span>
+      <span class="muted" style="font-size:11.5px">${esc(d.addr)} · <b>${d.rssi} dBm</b> (${esc(d.proximity)}) · seen ${d.seen}×</span>
+    </div>`).join("") : `<div class="muted" style="font-size:12.5px">No BLE advertisements captured yet. Click Scan 6s or Continuous Monitor.</div>`;
+  }catch(e){}
+}
+async function bleProxStart(continuous){
+  const logToSd=!!$("#bleProxLogSd")?.checked;
+  try{
+    const r=await jpost("/api/ble/scanner/start",{duration:6, continuous, logToSd});
+    if(r.ok){ toast(continuous?"Continuous BLE monitor started":"Passive BLE scan started"); bleProxRefresh(); }
+    else toast(r.error||"Scanner busy","err");
+  }catch(e){ toast("Scanner busy","err"); }
+}
+async function bleProxStop(){ await jpost("/api/ble/scanner/stop",{}); toast("BLE scanner stopped"); bleProxRefresh(); }
+async function bleProxClear(){ await jpost("/api/ble/scanner/clear",{}); bleProxRefresh(); }
+async function bleProxCsvDel(){
+  if(!confirm("Delete /ble_scan.csv from SD?")) return;
+  await fetch("/api/ble/scanner/csv",{method:"DELETE"});
+  toast("CSV log wiped");
+}
+
+/* ========================= TOTP HARDWARE TOKEN ========================= */
+let totpTimer=null;
+function totpView(){
+  $("#view").innerHTML=`<div class="setwrap">
+    <div class="setcard"><h3>${icon("bolt")} Pocket TOTP Hardware Token (2FA)</h3>
+      <p class="desc">Encrypted RFC 6238 TOTP authenticator stored in <code>/totp.enc</code>. Display live 6-digit codes + countdown bar on the built-in ST7735 screen or auto-type them into any PC via USB HID.</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px">
+        <button class="small primary" onclick="syncDeviceClock(true).then(totpRefresh)">Sync Clock from Browser</button>
+        <button class="small" onclick="totpDisplay(-1)">Clear Screen</button>
+        <span id="totpClock" class="muted" style="font-size:12px"></span>
+      </div>
+      <div id="totpList" class="media-list"></div>
+    </div>
+
+    <div class="setcard"><h3>${icon("folder")} Add TOTP Account</h3>
+      <label>Paste <code>otpauth://totp/...</code> URI (optional)<input id="totpUri" placeholder="otpauth://totp/GitHub:user?secret=JBSWY3DPEHPK3PXP&issuer=GitHub"></label>
+      <div style="text-align:center;font-size:12px;color:var(--muted);margin:6px 0">— OR enter manually —</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <label>Account Name<input id="totpName" placeholder="user@example.com"></label>
+        <label>Issuer<input id="totpIssuer" placeholder="GitHub / Google"></label>
+      </div>
+      <label>Base32 Secret Key<input id="totpSecret" placeholder="JBSWY3DPEHPK3PXP"></label>
+      <button class="small primary" onclick="totpAdd()">Save Encrypted Account</button>
+    </div>
+  </div>`;
+  syncDeviceClock(false).then(totpRefresh);
+  totpTimer=setInterval(totpRefresh, 1000);
+}
+async function totpRefresh(){
+  const el=$("#totpList"); if(!el) return;
+  try{
+    const r=await api("/api/totp");
+    const ck=$("#totpClock");
+    if(ck) ck.textContent = r.timeValid ? ("RTC synced: "+new Date(r.epoch*1000).toLocaleTimeString()) : "Clock not synced — click Sync Clock!";
+    const accs=r.accounts||[];
+    el.innerHTML=accs.length ? accs.map(a=>{
+      const fmt=(a.code&&a.code.length===6)?(a.code.slice(0,3)+" "+a.code.slice(3)):(a.code||"------");
+      const pct=a.period?Math.round((a.remaining/a.period)*100):0;
+      const showing=(r.displayIdx===a.idx);
+      return `<div class="media-row" style="flex-wrap:wrap">
+        <div style="min-width:140px;flex:1">
+          <div style="font-weight:600">${esc(a.issuer?`${a.issuer} (${a.name})`:a.name)}</div>
+          <div style="font-family:monospace;font-size:22px;letter-spacing:2px;color:var(--accent)">${esc(fmt)} <span class="muted" style="font-size:12px">${a.remaining||0}s</span></div>
+          <div style="height:4px;background:var(--border);border-radius:2px;overflow:hidden;margin-top:3px"><div style="height:100%;width:${pct}%;background:${a.remaining<=5?'var(--err)':'var(--accent)'};transition:width .5s"></div></div>
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="small ${showing?'primary':''}" onclick="totpDisplay(${showing?-1:a.idx})">${showing?'On Screen ✓':'Show on Screen'}</button>
+          <button class="small primary" onclick="totpType(${a.idx})">Type USB</button>
+          <button class="small danger" onclick="totpDel(${a.idx})">Delete</button>
+        </div>
+      </div>`;
+    }).join("") : `<div class="muted" style="font-size:12.5px">No TOTP accounts yet. Add one below.</div>`;
+  }catch(e){}
+}
+async function totpAdd(){
+  const uri=($("#totpUri")?.value||"").trim();
+  const payload = uri
+    ? {uri}
+    : {name:($("#totpName")?.value||"").trim(), issuer:($("#totpIssuer")?.value||"").trim(), secret:($("#totpSecret")?.value||"").trim()};
+  try{
+    const r=await jpost("/api/totp", payload);
+    if(r.ok){
+      toast("TOTP account saved");
+      ["#totpUri","#totpName","#totpIssuer","#totpSecret"].forEach(s=>{ const i=$(s); if(i) i.value=""; });
+      totpRefresh();
+    } else toast(r.error||"Failed to add account","err");
+  }catch(e){ toast("Failed to add account","err"); }
+}
+async function totpDisplay(idx){
+  await jpost("/api/totp/display",{idx});
+  toast(idx<0?"Cleared TOTP screen":"Showing live TOTP on display");
+  totpRefresh();
+}
+async function totpType(idx){
+  const r=await jpost("/api/totp/type",{idx});
+  if(r.ok) toast("Typed TOTP code via USB HID");
+  else toast(r.error||"Failed to type code","err");
+}
+async function totpDel(idx){
+  if(!confirm("Delete this TOTP account?")) return;
+  await fetch("/api/totp?idx="+idx,{method:"DELETE"});
+  totpRefresh();
+}
+
+/* ==================== SERIAL-TO-WEBSOCKET BRIDGE ======================= */
+function serialView(){
+  $("#view").innerHTML=`<div class="setwrap">
+    <div class="setcard"><h3>${icon("keyboard")} Serial-to-WebSocket Bridge (UART / USB-CDC)</h3>
+      <p class="desc">Use LilyStrike as a pocket wireless serial monitor for Raspberry Pis, ESP32s, routers, or microcontrollers. Live stream arrives over WebSocket.</p>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin-bottom:8px">
+        <label>Port<select id="serMode"><option value="uart">Hardware UART (Serial1)</option><option value="usb">USB-CDC (Serial)</option></select></label>
+        <label>Baud<select id="serBaud"><option>9600</option><option>19200</option><option>38400</option><option>57600</option><option selected>115200</option><option>230400</option><option>460800</option><option>921600</option></select></label>
+        <label>RX GPIO<input id="serRx" type="number" min="0" max="48" value="44"></label>
+        <label>TX GPIO<input id="serTx" type="number" min="0" max="48" value="43"></label>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
+        <button class="small primary" onclick="serStart()">Start Bridge</button>
+        <button class="small danger" onclick="serStop()">Stop</button>
+        <button class="small" onclick="serClear()">Clear Console</button>
+        <span id="serStat" class="muted" style="font-size:12px;margin-left:auto">Idle</span>
+      </div>
+      <pre id="serOut" style="height:280px;overflow:auto;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:10px;font-family:monospace;font-size:12px;white-space:pre-wrap;margin:0 0 8px"></pre>
+      <div style="display:flex;gap:8px;align-items:center">
+        <input id="serIn" placeholder="Type command to send over serial..." style="flex:1" onkeydown="if(event.key==='Enter')serSend()">
+        <label style="display:flex;align-items:center;gap:4px;font-size:12px;white-space:nowrap"><input type="checkbox" id="serNl" checked style="width:auto"> CR+LF</label>
+        <button class="small primary" onclick="serSend()">Send</button>
+      </div>
+    </div>
+  </div>`;
+  serLoadStatus();
+}
+async function serLoadStatus(){
+  try{
+    const s=await api("/api/serial/status");
+    const st=$("#serStat"), out=$("#serOut");
+    if($("#serMode")) $("#serMode").value=s.mode||"uart";
+    if($("#serBaud")) $("#serBaud").value=String(s.baud||115200);
+    if($("#serRx"))   $("#serRx").value=s.rxPin??44;
+    if($("#serTx"))   $("#serTx").value=s.txPin??43;
+    if(st) st.textContent=s.active?`Active (${s.mode.toUpperCase()} @ ${s.baud}) · RX ${s.rxBytes}B / TX ${s.txBytes}B`:"Stopped";
+    if(out && s.buffer){ out.textContent=s.buffer; out.scrollTop=out.scrollHeight; }
+  }catch(e){}
+}
+async function serStart(){
+  const r=await jpost("/api/serial/start",{
+    mode:$("#serMode").value, baud:+$("#serBaud").value,
+    rxPin:+$("#serRx").value, txPin:+$("#serTx").value
+  });
+  if(r.active){ toast("Serial bridge started"); serLoadStatus(); }
+  else toast(r.error||"Failed to start","err");
+}
+async function serStop(){ await jpost("/api/serial/stop",{}); toast("Serial bridge stopped"); serLoadStatus(); }
+async function serSend(){
+  const inp=$("#serIn"); if(!inp) return;
+  const r=await jpost("/api/serial/send",{data:inp.value, newline:!!$("#serNl")?.checked});
+  if(r.ok) inp.value="";
+  else toast(r.error||"Start bridge first","err");
+}
+async function serClear(){
+  await jpost("/api/serial/clear",{});
+  const out=$("#serOut"); if(out) out.textContent="";
+}
+
 /* ============================== ROUTER ================================ */
 const NAV=[
  ["tools","BadUSB","bolt"],["files","Files","folder"],
  ["ir","IR Remote","ir"],["display","Display","display"],
- ["bluetooth","Bluetooth","ble"],
+ ["bluetooth","Bluetooth","ble"],["totp","TOTP Token","bolt"],
+ ["serial","Serial Console","keyboard"],
  ["wifiscan","WiFi Tools","wifi"],
  ["deauth","Deauth","deauth"],
  ["control","Live Control","keyboard"],["evilap","EvilAP","antenna"],
@@ -2769,7 +3147,7 @@ function buildNav(){
     + `<a href="#" id="logout" style="color:var(--err)">${icon("logout")} Logout</a>`;
 }
 function route(){
-  clearInterval(statusTimer); clearInterval(evilTimer); clearInterval(ctrlTimer); clearInterval(irTimer); clearInterval(bleTimer); clearInterval(cloudOtaTimer);
+  clearInterval(statusTimer); clearInterval(evilTimer); clearInterval(ctrlTimer); clearInterval(irTimer); clearInterval(bleTimer); clearInterval(cloudOtaTimer); clearInterval(totpTimer);
   detachPhysKb();
   const h=(location.hash||"#tools").slice(1);
   document.querySelectorAll("#nav a").forEach(a=>a.classList.toggle("active",a.dataset.h===h));
@@ -2780,6 +3158,8 @@ function route(){
   else if(h==="ir")irView();
   else if(h==="display")displayView();
   else if(h==="bluetooth")bluetoothView();
+  else if(h==="totp")totpView();
+  else if(h==="serial")serialView();
   else if(h==="wifiscan")wifiscanView();
   else if(h==="deauth")deauthView();
   else if(h==="control")controlView();
@@ -2842,6 +3222,18 @@ function wsInit(){
       else if(msg.e==="log"){
         const lg=$("#logOut");
         if(lg){ lg.textContent+=msg.d+"\n"; lg.scrollTop=lg.scrollHeight; }
+      }
+      else if(msg.e==="serial" && msg.d){
+        const out=$("#serOut");
+        if(out){
+          out.textContent+=(msg.d.data||"");
+          if(out.textContent.length>16384) out.textContent=out.textContent.slice(-12288);
+          out.scrollTop=out.scrollHeight;
+        }
+        const st=$("#serStat");
+        if(st && msg.d.rxBytes!==undefined){
+          st.textContent=`Active · RX ${msg.d.rxBytes}B / TX ${msg.d.txBytes}B`;
+        }
       }
     }catch(e){}
   };

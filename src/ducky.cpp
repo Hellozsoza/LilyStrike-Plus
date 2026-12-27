@@ -680,6 +680,18 @@ RunResult run(const String& scriptText, const String& name) {
             while (ir::tvBGoneRunning() && !g_stopRequested) delay(50);
             if (g_stopRequested) ir::stopTvBGone();
         }
+        else if (cmd.equalsIgnoreCase("IR_FLIPPER"))    {
+            // IR_FLIPPER <file.ir> <signal_name>
+            auto av = parseArgs(args);
+            if (av.size() < 2) {
+                res.error += "IR_FLIPPER: needs <file.ir> <signal> ";
+            } else {
+                String err;
+                if (!ir::flipperSend(av[0], av[1], err)) {
+                    res.error += "IR_FLIPPER: " + err + " ";
+                }
+            }
+        }
         else if (cmd.equalsIgnoreCase("BLE_SCAN"))      {
             // BLE_SCAN [seconds] [all]
             auto av = parseArgs(args);

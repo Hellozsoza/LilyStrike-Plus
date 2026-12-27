@@ -19,6 +19,8 @@
 #include "media.h"
 #include "ble_hid.h"
 #include "ble_app.h"
+#include "totp.h"
+#include "serial_bridge.h"
 #include "cloud_ota.h"
 #include <esp_ota_ops.h>
 #include "pins.h"
@@ -179,6 +181,7 @@ void setup() {
     }, ARDUINO_EVENT_WIFI_AP_STACONNECTED);
     web::begin();
     bleapp::init();
+    totp::init();
     if (g_state.safeMode) logLine("safe mode: fix settings, reboot to restore your config");
     power::apply();                     // CPU clock + TX power
 
@@ -203,6 +206,8 @@ void loop() {
     evilap::handle();
     blehid::handle();
     bleapp::handle();
+    totp::handle();
+    serialbridge::handle();
     // Hotspot client connect indicator: 1.5 s solid teal LED (non-blocking)
     if (s_apClientJoined) {
         s_apClientJoined = false;

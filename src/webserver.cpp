@@ -48,6 +48,10 @@
 #include "hw.h"
 #include "ir.h"
 #include "ble_app.h"
+#include "ble_remote.h"
+#include "ble_scanner.h"
+#include "totp.h"
+#include "serial_bridge.h"
 #include "media.h"
 #include "ble_hid.h"
 #include "cloud_ota.h"
@@ -1703,6 +1707,206 @@ static void hIrSavedDelete() {
     json(200, "{\"ok\":true}");
 }
 
+// ---- Flipper Zero .ir file parser routes -----------------------------------
+static void hIrFlipperList() {
+    requireAuth(); if (!isAuthed()) return;
+    json(200, ir::flipperListJson());
+}
+static void hIrFlipperSignals() {
+    requireAuth(); if (!isAuthed()) return;
+    String file = server.arg("file");
+    if (!file.length()) return jsonErr(400, "missing ?file=");
+    json(200, ir::flipperSignalsJson(file));
+}
+static void hIrFlipperSend() {
+    requireAuth(); if (!isAuthed()) return;
+    JsonDocument doc;
+    if (deserializeJson(doc, server.arg("plain"))) return jsonErr(400, "invalid json");
+    String file = doc["file"] | "";
+    String sig  = doc["signal"] | "";
+    String err;
+    if (!ir::flipperSend(file, sig, err)) return jsonErr(400, err.c_str());
+    json(200, "{\"ok\":true}");
+}
+static void hIrFlipperUpload() {
+    requireAuth(); if (!isAuthed()) return;
+    JsonDocument doc;
+    if (deserializeJson(doc, server.arg("plain"))) return jsonErr(400, "invalid json");
+    String name    = doc["name"] | "";
+    String content = doc["content"] | "";
+    String err;
+    if (!ir::flipperSave(name, content, err)) return jsonErr(400, err.c_str());
+    json(200, "{\"ok\":true}");
+}
+static void hIrFlipperDelete() {
+    requireAuth(); if (!isAuthed()) return;
+    String file = server.arg("file");
+    if (!file.length() || !ir::flipperDelete(file)) return jsonErr(404, "not found");
+    json(200, "{\"ok\":true}");
+}
+
+// ---- Offline RTC Clock Sync (for Scheduler & TOTP) -------------------------
+static void hClockSync() {
+    requireAuth(); if (!isAuthed()) return;
+    JsonDocument doc;
+    if (deserializeJson(doc, server.arg("plain"))) return jsonErr(400, "invalid json");
+    uint32_t epoch = doc["epoch"] | 0UL;
+    if (epoch < 1700000000UL) return jsonErr(400, "invalid epoch");
+    scheduler::setClock(epoch);
+    json(200, "{\"ok\":true,\"epoch\":" + String(epoch) + "}");
+}
+
+// ---- Pocket TOTP Hardware Token routes -------------------------------------
+static void hTotpList() {
+    requireAuth(); if (!isAuthed()) return;
+    json(200, totp::listJson());
+}
+static void hTotpAdd() {
+    requireAuth(); if (!isAuthed()) return;
+    JsonDocument doc;
+    if (deserializeJson(doc, server.arg("plain"))) return jsonErr(400, "invalid json");
+    String uri = doc["uri"] | "";
+    String err;
+    bool ok = false;
+    if (uri.length()) {
+        ok = totp::addFromUri(uri, err);
+    } else {
+        ok = totp::addAccount(doc["name"] | "", doc["issuer"] | "",
+                              doc["secret"] | "", doc["digits"] | 6,
+                              doc["period"] | 30, err);
+    }
+    if (!ok) return jsonErr(400, err.c_str());
+    json(200, "{\"ok\":true}");
+}
+static void hTotpDelete() {
+    requireAuth(); if (!isAuthed()) return;
+    int idx = server.arg("idx").toInt();
+    if (idx < 0 || !totp::deleteAccount((size_t)idx)) return jsonErr(404, "not found");
+    json(200, "{\"ok\":true}");
+}
+static void hTotpDisplay() {
+    requireAuth(); if (!isAuthed()) return;
+    JsonDocument doc;
+    if (deserializeJson(doc, server.arg("plain"))) return jsonErr(400, "invalid json");
+    int idx = doc["idx"] | -1;
+    if (!totp::displayOnScreen(idx)) return jsonErr(400, "invalid index");
+    json(200, "{\"ok\":true}");
+}
+static void hTotpType() {
+    requireAuth(); if (!isAuthed()) return;
+    JsonDocument doc;
+    if (deserializeJson(doc, server.arg("plain"))) return jsonErr(400, "invalid json");
+    int idx = doc["idx"] | -1;
+    String err;
+    if (idx < 0 || !totp::typeCode((size_t)idx, err)) return jsonErr(400, err.c_str());
+    json(200, "{\"ok\":true}");
+}
+
+// ---- BLE HID Remote (Wireless Keyboard + Mouse + Presentation Clicker) -----
+static void hBleRemoteStatus() {
+    requireAuth(); if (!isAuthed()) return;
+    json(200, bleremote::statusJson());
+}
+static void hBleRemoteAction() {
+    requireAuth(); if (!isAuthed()) return;
+    JsonDocument doc;
+    if (deserializeJson(doc, server.arg("plain"))) return jsonErr(400, "invalid json");
+    String act = doc["action"] | "";
+    if (!bleremote::sendAction(act)) return jsonErr(400, "no BLE host connected or invalid action");
+    json(200, "{\"ok\":true}");
+}
+static void hBleRemoteText() {
+    requireAuth(); if (!isAuthed()) return;
+    JsonDocument doc;
+    if (deserializeJson(doc, server.arg("plain"))) return jsonErr(400, "invalid json");
+    String text = doc["text"] | "";
+    if (!text.length() || !bleremote::sendText(text)) return jsonErr(400, "no BLE host connected");
+    json(200, "{\"ok\":true}");
+}
+static void hBleRemoteMouse() {
+    requireAuth(); if (!isAuthed()) return;
+    JsonDocument doc;
+    if (deserializeJson(doc, server.arg("plain"))) return jsonErr(400, "invalid json");
+    uint8_t btns  = (uint8_t)(doc["buttons"] | 0);
+    int8_t  dx    = (int8_t)(doc["dx"] | 0);
+    int8_t  dy    = (int8_t)(doc["dy"] | 0);
+    int8_t  wheel = (int8_t)(doc["wheel"] | 0);
+    if (!bleremote::sendMouse(btns, dx, dy, wheel)) return jsonErr(400, "no BLE host connected");
+    json(200, "{\"ok\":true}");
+}
+
+// ---- BLE Passive Scanner & Proximity Logger --------------------------------
+static void hBleScannerStatus() {
+    requireAuth(); if (!isAuthed()) return;
+    json(200, blescan::statusJson());
+}
+static void hBleScannerStart() {
+    requireAuth(); if (!isAuthed()) return;
+    JsonDocument doc;
+    deserializeJson(doc, server.arg("plain"));
+    uint32_t dur  = doc["duration"] | 6;
+    bool     cont = doc["continuous"] | false;
+    bool     logS = doc["logToSd"] | true;
+    if (!blescan::start(dur, cont, logS)) return jsonErr(409, "scanner busy");
+    json(200, "{\"ok\":true}");
+}
+static void hBleScannerStop() {
+    requireAuth(); if (!isAuthed()) return;
+    blescan::stop();
+    json(200, "{\"ok\":true}");
+}
+static void hBleScannerClear() {
+    requireAuth(); if (!isAuthed()) return;
+    blescan::clearDevices();
+    json(200, "{\"ok\":true}");
+}
+static void hBleScannerCsvGet() {
+    requireAuth(); if (!isAuthed()) return;
+    server.send(200, "text/csv", blescan::readCsvLog());
+}
+static void hBleScannerCsvDel() {
+    requireAuth(); if (!isAuthed()) return;
+    blescan::clearCsvLog();
+    json(200, "{\"ok\":true}");
+}
+
+// ---- Serial-to-WebSocket Bridge --------------------------------------------
+static void hSerialStatus() {
+    requireAuth(); if (!isAuthed()) return;
+    json(200, serialbridge::statusJson(true));
+}
+static void hSerialStart() {
+    requireAuth(); if (!isAuthed()) return;
+    JsonDocument doc;
+    deserializeJson(doc, server.arg("plain"));
+    String   mode  = doc["mode"] | "uart";
+    uint32_t baud  = doc["baud"] | 115200;
+    int      rxPin = doc["rxPin"] | 44;
+    int      txPin = doc["txPin"] | 43;
+    String   err;
+    if (!serialbridge::start(mode, baud, rxPin, txPin, err)) return jsonErr(400, err.c_str());
+    json(200, serialbridge::statusJson(false));
+}
+static void hSerialStop() {
+    requireAuth(); if (!isAuthed()) return;
+    serialbridge::stop();
+    json(200, "{\"ok\":true}");
+}
+static void hSerialSend() {
+    requireAuth(); if (!isAuthed()) return;
+    JsonDocument doc;
+    if (deserializeJson(doc, server.arg("plain"))) return jsonErr(400, "invalid json");
+    String data = doc["data"] | "";
+    bool   nl   = doc["newline"] | true;
+    if (!serialbridge::send(data, nl)) return jsonErr(400, "serial bridge not active");
+    json(200, "{\"ok\":true}");
+}
+static void hSerialClear() {
+    requireAuth(); if (!isAuthed()) return;
+    serialbridge::clearBuffer();
+    json(200, "{\"ok\":true}");
+}
+
 // Binary upload: POST /api/filebin?path=/x  body {"b64":"<base64>"}
 // Buffered whole (small files) - deterministic, no streaming edge cases.
 static void hFileBin() {
@@ -2178,6 +2382,38 @@ void setupRoutes() {
     server.on("/api/ir/saved", HTTP_POST, hIrSavedSave);
     server.on("/api/ir/saved", HTTP_DELETE, hIrSavedDelete);
     server.on("/api/ir/saved/send", HTTP_POST, hIrSavedSend);
+    // Flipper Zero .ir parser
+    server.on("/api/ir/flipper", HTTP_GET, hIrFlipperList);
+    server.on("/api/ir/flipper", HTTP_DELETE, hIrFlipperDelete);
+    server.on("/api/ir/flipper/signals", HTTP_GET, hIrFlipperSignals);
+    server.on("/api/ir/flipper/send", HTTP_POST, hIrFlipperSend);
+    server.on("/api/ir/flipper/upload", HTTP_POST, hIrFlipperUpload);
+    // Offline RTC Clock Sync
+    server.on("/api/clock/sync", HTTP_POST, hClockSync);
+    // Pocket TOTP Hardware Token
+    server.on("/api/totp", HTTP_GET, hTotpList);
+    server.on("/api/totp", HTTP_POST, hTotpAdd);
+    server.on("/api/totp", HTTP_DELETE, hTotpDelete);
+    server.on("/api/totp/display", HTTP_POST, hTotpDisplay);
+    server.on("/api/totp/type", HTTP_POST, hTotpType);
+    // BLE HID Remote (wireless keyboard/mouse/clicker)
+    server.on("/api/ble/remote/status", HTTP_GET, hBleRemoteStatus);
+    server.on("/api/ble/remote/action", HTTP_POST, hBleRemoteAction);
+    server.on("/api/ble/remote/text", HTTP_POST, hBleRemoteText);
+    server.on("/api/ble/remote/mouse", HTTP_POST, hBleRemoteMouse);
+    // BLE Passive Scanner & Proximity Logger
+    server.on("/api/ble/scanner/status", HTTP_GET, hBleScannerStatus);
+    server.on("/api/ble/scanner/start", HTTP_POST, hBleScannerStart);
+    server.on("/api/ble/scanner/stop", HTTP_POST, hBleScannerStop);
+    server.on("/api/ble/scanner/clear", HTTP_POST, hBleScannerClear);
+    server.on("/api/ble/scanner/csv", HTTP_GET, hBleScannerCsvGet);
+    server.on("/api/ble/scanner/csv", HTTP_DELETE, hBleScannerCsvDel);
+    // Serial-to-WebSocket Bridge
+    server.on("/api/serial/status", HTTP_GET, hSerialStatus);
+    server.on("/api/serial/start", HTTP_POST, hSerialStart);
+    server.on("/api/serial/stop", HTTP_POST, hSerialStop);
+    server.on("/api/serial/send", HTTP_POST, hSerialSend);
+    server.on("/api/serial/clear", HTTP_POST, hSerialClear);
     server.on("/api/settings", HTTP_POST, hSettings);
     server.on("/api/settings", HTTP_GET, hSettingsGet);   // form loads saved values
     server.on("/login.html", HTTP_GET, hLoginHtml);

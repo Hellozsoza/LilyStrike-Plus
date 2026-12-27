@@ -11,9 +11,11 @@
 #include "config.h"
 #include "crypt.h"
 #include "ducky.h"
+#include "ir.h"
 #include "util.h"
 #include <SD_MMC.h>
 #include <time.h>
+#include <sys/time.h>
 #include <WiFi.h>
 #include <vector>
 
@@ -76,35 +78,48 @@ bool remove(size_t idx) {
 }
 void clearAll() { s_entries.clear(); save(); }
 
-static void runScript(const String& name) {
+void setClock(uint32_t epoch) {
+    if (epoch < 1700000000UL) return;
+    struct timeval tv = { (time_t)epoch, 0 };
+    settimeofday(&tv, nullptr);
+}
+
+static void runEntry(const String& spec) {
+    if (spec.startsWith("IR:")) {
+        logLine("scheduler: IR macro -> " + spec);
+        if (!ir::executeAction(spec)) {
+            logLine("scheduler: IR macro failed: " + spec);
+        }
+        return;
+    }
     String text;
-    decryptFromFile(("/scripts/" + name).c_str(), text);
-    if (!text.length()) { logLine("scheduler: cannot read " + name); return; }
+    decryptFromFile(("/scripts/" + spec).c_str(), text);
+    if (!text.length()) { logLine("scheduler: cannot read " + spec); return; }
     // Same per-script layout handling as the web run path.
     String meta;
-    if (decryptFromFile(("/scripts/" + name + ".meta").c_str(), meta)) {
+    if (decryptFromFile(("/scripts/" + spec + ".meta").c_str(), meta)) {
         String layout;
         extractJsonStr(meta, "layout", layout);
         ducky::setLayout(layout.length() ? layout : "hu_HU");
     }
-    logLine("scheduler: running " + name);
-    ducky::run(text, name);   // blocks loop() while typing; web stays responsive
+    logLine("scheduler: running " + spec);
+    ducky::run(text, spec);   // blocks loop() while typing; web stays responsive
 }
 
 void handle() {
     if (!s_loaded) load();
+    if (WiFi.status() == WL_CONNECTED) startNtp();
     if (!s_entries.size()) return;
-    if (WiFi.status() != WL_CONNECTED) return;   // no network, no clock
-    startNtp();
     time_t now = time(nullptr);
-    if (now < 1700000000) return;                // clock not synced yet
+    if (now < 1700000000) return;                // clock not synced yet (NTP or browser sync)
     if (now < s_nextCheck) return;               // max one check / 10 s
     s_nextCheck = now + 10;
 
     bool dirty = false;
     for (size_t i = 0; i < s_entries.size(); i++) {
         Entry& e = s_entries[i];
-        if (ducky::isRunning()) break;           // never double-type
+        bool isIr = e.script.startsWith("IR:");
+        if (!isIr && ducky::isRunning()) continue; // never double-type
         bool due = false;
         if (e.intervalMin > 0) {
             due = (e.lastRunEpoch == 0) ||
@@ -113,7 +128,7 @@ void handle() {
             due = (now >= (time_t)e.atEpoch);
         }
         if (due) {
-            runScript(e.script);
+            runEntry(e.script);
             if (e.intervalMin > 0) { e.lastRunEpoch = now; dirty = true; }
             else { s_entries.erase(s_entries.begin() + i); dirty = true; i--; }
         }

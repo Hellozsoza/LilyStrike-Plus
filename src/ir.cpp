@@ -10,6 +10,7 @@
 #include <ArduinoJson.h>
 #include <SD_MMC.h>
 #include <LittleFS.h>
+#include <vector>
 
 namespace ir {
 
@@ -618,6 +619,315 @@ bool sendSavedCode(const String& name) {
             if (n > 0) return sendRaw(rawBuf, n, khz ? khz : 38);
         }
         return false;
+    }
+    return false;
+}
+
+// ============================================================================
+// Flipper Zero .ir file parser (/ir/*.ir on Micro-SD)
+// Supports both `type: parsed` (NEC/NECext/Samsung32/RC5/RC6/SIRC/Kaseikyo)
+// and `type: raw` (frequency + microsecond mark/space data).
+// ============================================================================
+static constexpr const char* FLIPPER_DIR = "/ir";
+
+static String cleanIrFile(const String& fn) {
+    String s = fn;
+    s.trim();
+    s.replace("..", "");
+    s.replace("/", "");
+    s.replace("\\", "");
+    if (!s.endsWith(".ir") && !s.endsWith(".IR")) s += ".ir";
+    return s;
+}
+
+static uint8_t revByte(uint8_t b) {
+    b = (uint8_t)(((b & 0xF0) >> 4) | ((b & 0x0F) << 4));
+    b = (uint8_t)(((b & 0xCC) >> 2) | ((b & 0x33) << 2));
+    b = (uint8_t)(((b & 0xAA) >> 1) | ((b & 0x55) << 1));
+    return b;
+}
+
+static void parseFlipperBytes(const String& hexStr, uint8_t out[4]) {
+    out[0] = out[1] = out[2] = out[3] = 0;
+    int idx = 0, pos = 0, len = hexStr.length();
+    while (pos < len && idx < 4) {
+        while (pos < len && (hexStr[pos] == ' ' || hexStr[pos] == '\t')) pos++;
+        if (pos >= len) break;
+        int end = pos;
+        while (end < len && hexStr[end] != ' ' && hexStr[end] != '\t') end++;
+        String tok = hexStr.substring(pos, end);
+        out[idx++] = (uint8_t)strtoul(tok.c_str(), nullptr, 16);
+        pos = end;
+    }
+}
+
+static bool sendFlipperParsed(const String& proto, const String& addrStr, const String& cmdStr, String& errOut) {
+    uint8_t a[4], c[4];
+    parseFlipperBytes(addrStr, a);
+    parseFlipperBytes(cmdStr, c);
+
+    String p = proto; p.trim(); p.toUpperCase();
+    if (p == "NEC") {
+        // Flipper stores NEC address/command LSB-first; IRremoteESP8266 sendNEC expects MSB-first
+        uint32_t code = ((uint32_t)revByte(a[0]) << 24)
+                      | ((uint32_t)revByte((uint8_t)~a[0]) << 16)
+                      | ((uint32_t)revByte(c[0]) << 8)
+                      | ((uint32_t)revByte((uint8_t)~c[0]));
+        return sendProtocol("NEC", code, 32);
+    }
+    if (p == "NECEXT") {
+        uint32_t code = ((uint32_t)revByte(a[0]) << 24)
+                      | ((uint32_t)revByte(a[1]) << 16)
+                      | ((uint32_t)revByte(c[0]) << 8)
+                      | ((uint32_t)revByte(c[1]));
+        return sendProtocol("NEC", code, 32);
+    }
+    if (p == "SAMSUNG32") {
+        uint32_t code = ((uint32_t)revByte(a[0]) << 24)
+                      | ((uint32_t)revByte(a[0]) << 16)
+                      | ((uint32_t)revByte(c[0]) << 8)
+                      | ((uint32_t)revByte((uint8_t)~c[0]));
+        return sendProtocol("SAMSUNG", code, 32);
+    }
+    if (p == "SIRC" || p == "SIRC15" || p == "SIRC20") {
+        uint16_t bits = (p == "SIRC20") ? 20 : ((p == "SIRC15") ? 15 : 12);
+        // Sony SIRC: 7-bit command (LSB first) + 5/8/13-bit address (LSB first)
+        uint32_t addr = (uint32_t)a[0] | ((uint32_t)a[1] << 8);
+        uint32_t raw  = ((uint32_t)(c[0] & 0x7F)) | (addr << 7);
+        // Reverse `bits` bits for IRremoteESP8266 sendSony (MSB-first input)
+        uint64_t code = 0;
+        for (uint16_t i = 0; i < bits; i++) {
+            code = (code << 1) | ((raw >> i) & 1U);
+        }
+        return sendProtocol("SONY", code, bits, 2);
+    }
+    if (p == "RC5" || p == "RC5X") {
+        uint16_t addr = a[0] & 0x1F;
+        uint16_t cmd  = c[0] & 0x3F;
+        uint64_t code = (1ULL << 11) | ((uint64_t)addr << 6) | cmd;
+        if (p == "RC5X" && (c[0] & 0x40)) code &= ~(1ULL << 11);
+        return sendProtocol("RC5", code, 12);
+    }
+    if (p == "RC6") {
+        uint32_t code = ((uint32_t)a[0] << 8) | c[0];
+        return sendProtocol("RC6", code, 20);
+    }
+    if (p == "KASEIKYO") {
+        uint64_t code = ((uint64_t)a[0] << 40) | ((uint64_t)a[1] << 32)
+                      | ((uint64_t)a[2] << 24) | ((uint64_t)c[0] << 16)
+                      | ((uint64_t)c[1] << 8)  | (uint64_t)c[2];
+        return sendProtocol("PANASONIC", code, 48);
+    }
+    errOut = "Unsupported Flipper IR protocol: " + proto;
+    return false;
+}
+
+String flipperListJson() {
+    JsonDocument doc;
+    JsonArray arr = doc.to<JsonArray>();
+    if (hw::sdMount()) {
+        if (!SD_MMC.exists(FLIPPER_DIR)) SD_MMC.mkdir(FLIPPER_DIR);
+        File dir = SD_MMC.open(FLIPPER_DIR);
+        if (dir && dir.isDirectory()) {
+            File f = dir.openNextFile();
+            while (f) {
+                if (!f.isDirectory()) {
+                    String fn = String(f.name());
+                    int sl = fn.lastIndexOf('/');
+                    if (sl >= 0) fn = fn.substring(sl + 1);
+                    String lo = fn; lo.toLowerCase();
+                    if (lo.endsWith(".ir")) {
+                        JsonObject o = arr.add<JsonObject>();
+                        o["name"] = fn;
+                        o["size"] = (uint32_t)f.size();
+                    }
+                }
+                f.close();
+                f = dir.openNextFile();
+            }
+            dir.close();
+        }
+    }
+    String out;
+    serializeJson(doc, out);
+    return out;
+}
+
+String flipperSignalsJson(const String& filename) {
+    JsonDocument doc;
+    JsonArray arr = doc.to<JsonArray>();
+    if (!hw::sdMount()) {
+        String out; serializeJson(doc, out); return out;
+    }
+    String path = String(FLIPPER_DIR) + "/" + cleanIrFile(filename);
+    File f = SD_MMC.open(path.c_str(), FILE_READ);
+    if (!f) {
+        String out; serializeJson(doc, out); return out;
+    }
+
+    String curName, curType, curProto, curAddr, curCmd;
+    uint32_t curFreq = 38000;
+    auto flushSig = [&]() {
+        if (!curName.length()) return;
+        JsonObject o = arr.add<JsonObject>();
+        o["name"]  = curName;
+        o["type"]  = curType.length() ? curType : "unknown";
+        if (curProto.length()) o["protocol"] = curProto;
+        if (curAddr.length())  o["address"]  = curAddr;
+        if (curCmd.length())   o["command"]  = curCmd;
+        if (curType == "raw")  o["frequency"] = curFreq;
+        curName = ""; curType = ""; curProto = ""; curAddr = ""; curCmd = ""; curFreq = 38000;
+    };
+
+    while (f.available() && arr.size() < 200) {
+        String line = f.readStringUntil('\n');
+        line.trim();
+        if (!line.length() || line.startsWith("#")) continue;
+        int colon = line.indexOf(':');
+        if (colon < 0) continue;
+        String k = line.substring(0, colon); k.trim();
+        String v = line.substring(colon + 1); v.trim();
+        if (k == "name") {
+            flushSig();
+            curName = v;
+        } else if (k == "type") {
+            curType = v;
+        } else if (k == "protocol") {
+            curProto = v;
+        } else if (k == "address") {
+            curAddr = v;
+        } else if (k == "command") {
+            curCmd = v;
+        } else if (k == "frequency") {
+            curFreq = (uint32_t)v.toInt();
+        }
+    }
+    flushSig();
+    f.close();
+
+    String out;
+    serializeJson(doc, out);
+    return out;
+}
+
+bool flipperSend(const String& filename, const String& signalName, String& errOut) {
+    if (!hw::sdMount()) { errOut = "Micro-SD card not mounted"; return false; }
+    String path = String(FLIPPER_DIR) + "/" + cleanIrFile(filename);
+    File f = SD_MMC.open(path.c_str(), FILE_READ);
+    if (!f) { errOut = "Cannot open " + path; return false; }
+
+    bool inTarget = false;
+    String curType, curProto, curAddr, curCmd, curData;
+    uint32_t curFreq = 38000;
+
+    while (f.available()) {
+        String line = f.readStringUntil('\n');
+        line.trim();
+        if (!line.length() || line.startsWith("#")) continue;
+        int colon = line.indexOf(':');
+        if (colon < 0) continue;
+        String k = line.substring(0, colon); k.trim();
+        String v = line.substring(colon + 1); v.trim();
+
+        if (k == "name") {
+            if (inTarget) break; // finished target block
+            if (v.equalsIgnoreCase(signalName)) {
+                inTarget = true;
+                curType = ""; curProto = ""; curAddr = ""; curCmd = ""; curData = ""; curFreq = 38000;
+            }
+        } else if (inTarget) {
+            if      (k == "type")      curType  = v;
+            else if (k == "protocol")  curProto = v;
+            else if (k == "address")   curAddr  = v;
+            else if (k == "command")   curCmd   = v;
+            else if (k == "frequency") curFreq  = (uint32_t)v.toInt();
+            else if (k == "data")      curData  = v;
+        }
+    }
+    f.close();
+
+    if (!inTarget) {
+        errOut = "Signal '" + signalName + "' not found in " + filename;
+        return false;
+    }
+
+    if (curType.equalsIgnoreCase("parsed")) {
+        return sendFlipperParsed(curProto, curAddr, curCmd, errOut);
+    }
+    if (curType.equalsIgnoreCase("raw")) {
+        std::vector<uint16_t> timings;
+        timings.reserve(128);
+        int pos = 0, len = curData.length();
+        while (pos < len && timings.size() < 1024) {
+            while (pos < len && (curData[pos] == ' ' || curData[pos] == '\t')) pos++;
+            if (pos >= len) break;
+            int end = pos;
+            while (end < len && curData[end] != ' ' && curData[end] != '\t') end++;
+            long val = curData.substring(pos, end).toInt();
+            if (val > 0 && val <= 65535) timings.push_back((uint16_t)val);
+            pos = end;
+        }
+        if (timings.empty()) { errOut = "Empty raw IR data"; return false; }
+        uint16_t khz = (curFreq >= 10000 && curFreq <= 100000) ? (uint16_t)(curFreq / 1000) : 38;
+        return sendRaw(timings.data(), (uint16_t)timings.size(), khz);
+    }
+
+    errOut = "Unknown Flipper signal type: " + curType;
+    return false;
+}
+
+bool flipperSave(const String& filename, const String& content, String& errOut) {
+    if (!hw::sdMount()) { errOut = "Micro-SD card not mounted"; return false; }
+    if (!SD_MMC.exists(FLIPPER_DIR)) SD_MMC.mkdir(FLIPPER_DIR);
+    String path = String(FLIPPER_DIR) + "/" + cleanIrFile(filename);
+    File f = SD_MMC.open(path.c_str(), FILE_WRITE);
+    if (!f) { errOut = "Cannot write " + path; return false; }
+    size_t wr = f.write((const uint8_t*)content.c_str(), content.length());
+    f.close();
+    if (wr != content.length()) { errOut = "Incomplete SD write"; return false; }
+    logLine("ir: saved Flipper file " + path + " (" + String(wr) + " B)");
+    return true;
+}
+
+bool flipperDelete(const String& filename) {
+    if (!hw::sdMount()) return false;
+    String path = String(FLIPPER_DIR) + "/" + cleanIrFile(filename);
+    return SD_MMC.remove(path.c_str());
+}
+
+bool executeAction(const String& spec) {
+    if (!spec.startsWith("IR:")) return false;
+    String body = spec.substring(3);
+    int c1 = body.indexOf(':');
+    if (c1 < 0) return false;
+    String kind = body.substring(0, c1);
+    String rest = body.substring(c1 + 1);
+
+    if (kind.equalsIgnoreCase("TV")) {
+        int c2 = rest.indexOf(':');
+        if (c2 < 0) return false;
+        return sendTvButton(rest.substring(0, c2), rest.substring(c2 + 1));
+    }
+    if (kind.equalsIgnoreCase("FLIPPER")) {
+        int c2 = rest.indexOf(':');
+        if (c2 < 0) return false;
+        String err;
+        bool ok = flipperSend(rest.substring(0, c2), rest.substring(c2 + 1), err);
+        if (!ok) logLine("ir macro flipper err: " + err);
+        return ok;
+    }
+    if (kind.equalsIgnoreCase("SAVED")) {
+        return sendSavedCode(rest);
+    }
+    if (kind.equalsIgnoreCase("PROTO")) {
+        int c2 = rest.indexOf(':');
+        if (c2 < 0) return false;
+        String proto = rest.substring(0, c2);
+        String rem   = rest.substring(c2 + 1);
+        int c3 = rem.indexOf(':');
+        String hexStr = (c3 < 0) ? rem : rem.substring(0, c3);
+        uint16_t bits = (c3 < 0) ? 0   : (uint16_t)rem.substring(c3 + 1).toInt();
+        return sendProtocol(proto, strtoull(hexStr.c_str(), nullptr, 0), bits);
     }
     return false;
 }

@@ -40,4 +40,19 @@ bool saveCode(const String& name, const String& proto, const String& codeHex,
 bool deleteSavedCode(const String& name);
 bool sendSavedCode(const String& name);
 
+// ---- Flipper Zero .ir file parser (/ir/*.ir on Micro-SD) ----
+String flipperListJson();
+String flipperSignalsJson(const String& filename);
+bool flipperSend(const String& filename, const String& signalName, String& errOut);
+bool flipperSave(const String& filename, const String& content, String& errOut);
+bool flipperDelete(const String& filename);
+
+// ---- Unified IR Macro Executor (used by IR Macro Scheduler) ----
+// Formats:
+//   IR:TV:<brand>:<button>
+//   IR:FLIPPER:<file.ir>:<signal>
+//   IR:SAVED:<name>
+//   IR:PROTO:<proto>:<hex>[:<bits>]
+bool executeAction(const String& spec);
+
 } // namespace ir
