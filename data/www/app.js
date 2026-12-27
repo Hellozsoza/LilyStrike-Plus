@@ -1451,7 +1451,7 @@ function applyStatus(s){
     : "";
   $("#statT").innerHTML=`
    <tr><td>Firmware</td><td>${esc(s.fwName||"")} <span class="muted">v${esc(s.fw||"")}</span></td></tr>
-   <tr><td>Free RAM</td><td>${(s.heap/1024).toFixed(0)} KB <span class="muted">(min ${(s.heapMin/1024)|0} KB)</span></td></tr>
+   <tr><td>Free RAM</td><td>${(s.heap/1024).toFixed(0)} KB${s.psramFree>0?' (+'+(s.psramFree>=1048576?(s.psramFree/1048576).toFixed(1)+' MB':((s.psramFree/1024)|0)+' KB')+')':''} <span class="muted">(min ${(s.heapMin/1024)|0} KB)</span></td></tr>
    <tr><td>CPU</td><td>${s.cpuMhz} MHz</td></tr>
    <tr><td>Uptime</td><td>${hh}h ${mm}m ${ss}s</td></tr>
    <tr><td>SD Free</td><td>${s.sdTotal?((s.sdFree/1048576).toFixed(1)+" / "+(s.sdTotal/1048576).toFixed(1)+" MB"):"not detected"}</td></tr>
@@ -2827,7 +2827,7 @@ function handleStatus(s){
     badge.textContent=s.scriptState==="RUNNING"&&s.scriptName?s.scriptName:st[1];
   }
   const ram=$("#hdrRam");
-  if(ram) ram.textContent=`RAM ${(s.heap/1024).toFixed(0)}KB`;
+  if(ram){const ps=s.psramFree>0?` (+${s.psramFree>=1048576?(s.psramFree/1048576).toFixed(1)+'MB':((s.psramFree/1024)|0)+'KB'})`:'';ram.textContent=`RAM ${(s.heap/1024).toFixed(0)}KB${ps}`;}
   const net=$("#hdrNet");
   if(net) net.textContent=s.netConnected?`STA: ${s.netSsid} (${s.netIp})`:"STA: not connected";
   if(location.hash==="#status"&&$("#statT")) applyStatus(s);

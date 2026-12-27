@@ -241,8 +241,12 @@ static void hLogin() {
 // shared status JSON: REST endpoint AND WebSocket push use the same builder
 String buildStatusJson() {
     String s = "{\"sessions\":" + String(sessionCount()) + ",";
+    size_t psFree  = psramFound() ? ESP.getFreePsram() : 0;
+    size_t psTotal = psramFound() ? ESP.getPsramSize() : 0;
     s += "\"heap\":" + String(ESP.getFreeHeap()) +
          ",\"heapMin\":" + String(ESP.getMinFreeHeap()) +
+         ",\"psramFree\":" + String(psFree) +
+         ",\"psramTotal\":" + String(psTotal) +
          ",\"cpuMhz\":" + String(getCpuFrequencyMhz()) +
          ",\"uptime\":" + String(millis() / 1000) +
          ",\"flashSize\":" + String(ESP.getFlashChipSize()) +
