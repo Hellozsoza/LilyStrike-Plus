@@ -199,7 +199,7 @@ static ManifestInfo fetchManifestSafe() {
     auto* ctx = new CheckTaskCtx();
     ctx->doneSem = xSemaphoreCreateBinary();
     if (!ctx->doneSem ||
-        xTaskCreatePinnedToCore(fetchManifestWorker, "ota_chk", 12288, ctx, 1, nullptr, 0) != pdPASS) {
+        xTaskCreatePinnedToCore(fetchManifestWorker, "ota_chk", 8192, ctx, 1, nullptr, 0) != pdPASS) {
         if (ctx->doneSem) vSemaphoreDelete(ctx->doneSem);
         delete ctx;
         return fetchManifest();
@@ -279,7 +279,16 @@ static bool downloadToSd(const String& filename, const char* sdPath,
     mbedtls_sha256_starts(&sha, 0);
 
     WiFiClient* stream = http.getStreamPtr();
-    static uint8_t buf[4096];
+    constexpr size_t BUF_SZ = 4096;
+    uint8_t* buf = (uint8_t*)malloc(BUF_SZ);
+    if (!buf) {
+        errOut = "Out of memory allocating download buffer";
+        f.close();
+        SD_MMC.remove(sdPath);
+        mbedtls_sha256_free(&sha);
+        http.end();
+        return false;
+    }
     int downloaded = 0;
     int lastPct = -1;
     uint32_t lastData = millis();
@@ -287,7 +296,7 @@ static bool downloadToSd(const String& filename, const char* sdPath,
 
     while (downloaded < total) {
         int remaining = total - downloaded;
-        int toRead = remaining > (int)sizeof(buf) ? (int)sizeof(buf) : remaining;
+        int toRead = remaining > (int)BUF_SZ ? (int)BUF_SZ : remaining;
         // Call read() directly on NetworkClientSecure: available() can return 0
         // even when encrypted TLS record bytes are waiting on the socket.
         int got = stream->read(buf, (size_t)toRead);
@@ -296,6 +305,7 @@ static bool downloadToSd(const String& filename, const char* sdPath,
             size_t wr = f.write(buf, (size_t)got);
             if (wr != (size_t)got) {
                 errOut = "SD write error (card full?)";
+                free(buf);
                 f.close();
                 SD_MMC.remove(sdPath);
                 mbedtls_sha256_free(&sha);
@@ -317,6 +327,7 @@ static bool downloadToSd(const String& filename, const char* sdPath,
             }
             if (millis() - lastData > 25000) {
                 errOut = "Download timed out for " + filename;
+                free(buf);
                 f.close();
                 SD_MMC.remove(sdPath);
                 mbedtls_sha256_free(&sha);
@@ -327,6 +338,7 @@ static bool downloadToSd(const String& filename, const char* sdPath,
         }
     }
 
+    free(buf);
     f.flush();
     f.close();
     http.end();
@@ -373,14 +385,23 @@ static bool flashLittleFsFromSd(const char* sdPath, String& errOut) {
     }
 
     LittleFS.end();
-    static uint8_t buf[4096];
+    constexpr size_t BUF_SZ = 4096;
+    uint8_t* buf = (uint8_t*)malloc(BUF_SZ);
+    if (!buf) {
+        f.close();
+        LittleFS.begin(true);
+        errOut = "Out of memory allocating Web UI flash buffer";
+        return false;
+    }
     size_t written = 0;
     uint32_t erasedUpTo = 0;
+    int lastPct = -1;
 
     while (written < total) {
-        size_t toRead = (total - written > sizeof(buf)) ? sizeof(buf) : (total - written);
+        size_t toRead = (total - written > BUF_SZ) ? BUF_SZ : (total - written);
         size_t got = f.read(buf, toRead);
         if (got == 0) {
+            free(buf);
             f.close();
             LittleFS.begin(true);
             errOut = "SD read failed while flashing Web UI";
@@ -390,6 +411,7 @@ static bool flashLittleFsFromSd(const char* sdPath, String& errOut) {
         if (eraseTo > part->size) eraseTo = part->size;
         if (eraseTo > erasedUpTo) {
             if (esp_partition_erase_range(part, (int)erasedUpTo, (int)(eraseTo - erasedUpTo)) != ESP_OK) {
+                free(buf);
                 f.close();
                 LittleFS.begin(true);
                 errOut = "Flash erase failed for Web UI";
@@ -398,6 +420,7 @@ static bool flashLittleFsFromSd(const char* sdPath, String& errOut) {
             erasedUpTo = eraseTo;
         }
         if (esp_partition_write(part, written, buf, got) != ESP_OK) {
+            free(buf);
             f.close();
             LittleFS.begin(true);
             errOut = "Flash write failed for Web UI";
@@ -405,10 +428,14 @@ static bool flashLittleFsFromSd(const char* sdPath, String& errOut) {
         }
         written += got;
         int pct = (int)((int64_t)written * 100 / total);
-        setState("Flashing Web UI (" + String(pct) + "%)", pct);
+        if (pct != lastPct) {
+            lastPct = pct;
+            setState("Flashing Web UI (" + String(pct) + "%)", pct);
+        }
         delay(1);
     }
 
+    free(buf);
     f.close();
     LittleFS.begin(true);
     SD_MMC.remove(sdPath);
@@ -435,18 +462,28 @@ static bool flashFirmwareFromSd(const char* sdPath, String& errOut) {
         return false;
     }
 
-    static uint8_t buf[4096];
+    constexpr size_t BUF_SZ = 4096;
+    uint8_t* buf = (uint8_t*)malloc(BUF_SZ);
+    if (!buf) {
+        Update.abort();
+        f.close();
+        errOut = "Out of memory allocating Firmware flash buffer";
+        return false;
+    }
     size_t written = 0;
+    int lastPct = -1;
     while (written < total) {
-        size_t toRead = (total - written > sizeof(buf)) ? sizeof(buf) : (total - written);
+        size_t toRead = (total - written > BUF_SZ) ? BUF_SZ : (total - written);
         size_t got = f.read(buf, toRead);
         if (got == 0) {
+            free(buf);
             Update.abort();
             f.close();
             errOut = "SD read failed while flashing Firmware";
             return false;
         }
         if (Update.write(buf, got) != got) {
+            free(buf);
             Update.abort();
             f.close();
             errOut = "Update.write failed: " + String(Update.errorString());
@@ -454,9 +491,13 @@ static bool flashFirmwareFromSd(const char* sdPath, String& errOut) {
         }
         written += got;
         int pct = (int)((int64_t)written * 100 / total);
-        setState("Flashing Firmware (" + String(pct) + "%)", pct);
+        if (pct != lastPct) {
+            lastPct = pct;
+            setState("Flashing Firmware (" + String(pct) + "%)", pct);
+        }
         delay(1);
     }
+    free(buf);
     f.close();
 
     if (!Update.end(true)) {
@@ -649,10 +690,17 @@ bool startUpdate(const String& target, String& errOut) {
     s_running = true;
     setState("Starting cloud update...", 0);
     auto* args = new TaskArgs{t};
-    if (xTaskCreatePinnedToCore(updateTask, "cloud_ota", 12288, args, 1, nullptr, 0) != pdPASS) {
+    BaseType_t ok = xTaskCreatePinnedToCore(updateTask, "cloud_ota", 8192, args, 1, nullptr, 0);
+    if (ok != pdPASS) {
+        ok = xTaskCreatePinnedToCore(updateTask, "cloud_ota", 6144, args, 1, nullptr, 0);
+    }
+    if (ok != pdPASS) {
         delete args;
         s_running = false;
-        errOut = "Failed to start update task";
+        size_t freeDram = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        size_t maxBlk   = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+        errOut = "Failed to start update task (DRAM free=" + String(freeDram / 1024) +
+                 "KB, maxBlk=" + String(maxBlk / 1024) + "KB)";
         return false;
     }
     return true;
