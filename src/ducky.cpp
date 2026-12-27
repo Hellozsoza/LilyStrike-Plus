@@ -49,6 +49,7 @@
 #include <USB.h>
 #include <USBHIDKeyboard.h>
 #include <USBHIDMouse.h>
+#include <USBHIDGamepad.h>
 #include <WiFi.h>
 #include <esp_random.h>
 #include <math.h>
@@ -93,6 +94,7 @@ void setLayout(const String& name) {
 }
 
 static USBHIDMouse mouse;
+static USBHIDGamepad gamepad;
 static bool kbStarted = false;
 static volatile bool g_running = false;
 static bool s_wasStopped = false;   // set by stop(), read via wasStopped()
@@ -1189,7 +1191,8 @@ void initOnce() {
         if (msc::storageEnabled()) msc::beginCard(false);
         kb.begin();
         mouse.begin();
-        USB.begin();       // single call - composite HID keyboard+mouse device
+        gamepad.begin();
+        USB.begin();       // single call - composite HID keyboard+mouse+gamepad device
         kbStarted = true;
     }
 }
@@ -1225,5 +1228,20 @@ void hidMouseButton(const String& b, bool down) {
     else if (b=="middle") down ? mouse.press(MOUSE_MIDDLE) : mouse.release(MOUSE_MIDDLE);
 }
 void hidMouseScroll(int clicks)        { mouse.move(0,0,clicks); }
+
+void hidKeyboardRaw(uint8_t modifiers, const uint8_t keys[6]) {
+    KeyReport r = {};
+    r.modifiers = modifiers;
+    r.reserved  = 0;
+    if (keys) memcpy(r.keys, keys, 6);
+    kb.sendReport(&r);
+}
+void hidMouseRaw(uint8_t buttons, int8_t dx, int8_t dy, int8_t wheel, int8_t pan) {
+    mouse.buttons(buttons & MOUSE_ALL);
+    if (dx || dy || wheel || pan) mouse.move(dx, dy, wheel, pan);
+}
+void hidGamepadRaw(int8_t x, int8_t y, int8_t z, int8_t rz, int8_t rx, int8_t ry, uint8_t hat, uint32_t buttons) {
+    gamepad.send(x, y, z, rz, rx, ry, hat, buttons);
+}
 
 } // namespace ducky

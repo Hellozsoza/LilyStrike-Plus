@@ -48,6 +48,7 @@
 #include "hw.h"
 #include "ir.h"
 #include "media.h"
+#include "ble_hid.h"
 #include "ducky.h"
 #include <WiFi.h>
 #include "websrv_shim.h"
@@ -1455,6 +1456,66 @@ static void hMediaDelete() {
     json(ok ? 200 : 500, String("{\"ok\":") + (ok ? "true" : "false") + "}");
 }
 
+// ---- Bluetooth (BLE HID Host -> USB HID Dongle Pass-through) ----------------
+static void hBleStatus() {
+    requireAuth(); if (!isAuthed()) return;
+    server.sendHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+    json(200, blehid::statusJson());
+}
+static void hBleScan() {
+    requireAuth(); if (!isAuthed()) return;
+    String body = server.arg("plain");
+    bool showAll = (body.indexOf("\"all\":true") >= 0);
+    int secs = (int)extractJsonNum(body, "seconds", 4);
+    if (secs < 2) secs = 2;
+    if (secs > 10) secs = 10;
+    bool ok = blehid::startScan((uint32_t)secs * 1000, showAll);
+    json(ok ? 202 : 409, ok ? "{\"ok\":true,\"scanning\":true}" : "{\"ok\":false,\"error\":\"BLE scan or connect already in progress\"}");
+}
+static void hBleConnect() {
+    requireAuth(); if (!isAuthed()) return;
+    String body = server.arg("plain"), addr, name, kind;
+    if (!extractJsonStr(body, "addr", addr) || !addr.length())
+        return jsonErr(400, "addr required");
+    extractJsonStr(body, "name", name);
+    extractJsonStr(body, "kind", kind);
+    uint8_t addrType = (uint8_t)extractJsonNum(body, "addrType", 0);
+    bool ok = blehid::connect(addr, addrType, name, blehid::parseKind(kind));
+    json(ok ? 202 : 409, ok ? "{\"ok\":true,\"connecting\":true}" : "{\"ok\":false,\"error\":\"BLE busy — try again in a moment\"}");
+}
+static void hBleDisconnect() {
+    requireAuth(); if (!isAuthed()) return;
+    String body = server.arg("plain"), addr;
+    if (!extractJsonStr(body, "addr", addr) || !addr.length())
+        return jsonErr(400, "addr required");
+    blehid::disconnect(addr);
+    json(200, "{\"ok\":true}");
+}
+static void hBleForget() {
+    requireAuth(); if (!isAuthed()) return;
+    String body = server.arg("plain"), addr;
+    if (!extractJsonStr(body, "addr", addr) || !addr.length())
+        return jsonErr(400, "addr required");
+    blehid::forget(addr);
+    json(200, "{\"ok\":true}");
+}
+static void hBleType() {
+    requireAuth(); if (!isAuthed()) return;
+    String body = server.arg("plain"), addr, kind;
+    if (!extractJsonStr(body, "addr", addr) || !addr.length())
+        return jsonErr(400, "addr required");
+    extractJsonStr(body, "kind", kind);
+    blehid::setKind(addr, blehid::parseKind(kind));
+    json(200, "{\"ok\":true}");
+}
+static void hBleAuto() {
+    requireAuth(); if (!isAuthed()) return;
+    String body = server.arg("plain");
+    bool en = (body.indexOf("\"enabled\":false") < 0);
+    blehid::setAutoReconnect(en);
+    json(200, "{\"ok\":true}");
+}
+
 // ---- Infrared TV Remote API ------------------------------------------------
 static void hIrBrands() {
     requireAuth(); if (!isAuthed()) return;
@@ -2004,6 +2065,13 @@ void setupRoutes() {
     server.on("/api/media", HTTP_DELETE, hMediaDelete);
     server.on("/api/media/show", HTTP_POST, hMediaShow);
     server.on("/api/media/stop", HTTP_POST, hMediaStop);
+    server.on("/api/ble/status", HTTP_GET, hBleStatus);
+    server.on("/api/ble/scan", HTTP_POST, hBleScan);
+    server.on("/api/ble/connect", HTTP_POST, hBleConnect);
+    server.on("/api/ble/disconnect", HTTP_POST, hBleDisconnect);
+    server.on("/api/ble/forget", HTTP_POST, hBleForget);
+    server.on("/api/ble/type", HTTP_POST, hBleType);
+    server.on("/api/ble/auto", HTTP_POST, hBleAuto);
     server.on("/api/ir/brands", HTTP_GET, hIrBrands);
     server.on("/api/ir/tv", HTTP_POST, hIrTv);
     server.on("/api/ir/send", HTTP_POST, hIrSend);

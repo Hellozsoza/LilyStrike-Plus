@@ -48,6 +48,8 @@ const ICONS = {
   ir:'<rect x="7" y="9" width="10" height="13" rx="2" stroke="currentColor" stroke-width="1.8" fill="none"/><circle cx="12" cy="13.5" r="1.3" fill="currentColor"/><path d="M9.5 17.5h5M8.5 6.5a5 5 0 0 1 7 0M6 4a8.5 8.5 0 0 1 12 0" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none"/>',
   // display: screen with image frame
   display:'<rect x="2" y="4" width="20" height="13" rx="2" stroke="currentColor" stroke-width="1.8" fill="none"/><circle cx="8" cy="9" r="1.4" fill="currentColor"/><path d="M4 15l5-4 4 3 3-2.5 4 3.5M8 20h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/>',
+  // ble: classic Bluetooth rune
+  ble:'<path d="M7 7l10 10-5 5V2l5 5L7 17" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/>',
 };
 const icon = (n,s=16) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none">${ICONS[n]||ICONS.file}</svg>`;
 
@@ -2411,10 +2413,137 @@ async function mediaUpload(){
   btn.disabled=false;
 }
 
+/* ============================== BLUETOOTH (BLE DONGLE) ================ */
+let bleTimer=null;
+function bluetoothView(){
+  $("#view").innerHTML=`<div class="setwrap">
+    <div class="setcard"><h3>${icon("ble")} Bluetooth Dongle (BLE → USB HID)</h3>
+      <p class="desc">Connect BLE keyboards, mice, and game controllers (Xbox BLE, 8BitDo BLE, modern BLE peripherals) and pass their inputs straight through to the PC over USB HID. Up to 3 devices simultaneously. <span class="muted">(ESP32-S3 supports Bluetooth Low Energy / BLE only, not Bluetooth Classic.)</span></p>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
+        <span id="bleStat" class="muted" style="font-size:12.5px">Loading Bluetooth status...</span>
+        <label style="margin-left:auto;display:flex;align-items:center;gap:6px;font-size:12.5px">
+          <input type="checkbox" id="bleAuto" checked style="width:auto" onchange="bleSetAuto(this.checked)"> Auto-reconnect saved devices
+        </label>
+      </div>
+      <div id="bleConnList" class="media-list"></div>
+    </div>
+
+    <div class="setcard"><h3>${icon("wifi")} Scan &amp; Pair BLE Peripherals</h3>
+      <p class="desc">Put your BLE keyboard, mouse, or controller into pairing mode, then click Scan.</p>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
+        <button class="small primary" id="bleScanBtn" onclick="bleScan()">Scan BLE Devices</button>
+        <label style="display:flex;align-items:center;gap:6px;font-size:12.5px">
+          <input type="checkbox" id="bleShowAll" style="width:auto"> Show non-HID BLE devices
+        </label>
+      </div>
+      <div id="bleScanList" class="media-list"></div>
+    </div>
+
+    <div class="setcard"><h3>${icon("folder")} Paired / Saved Devices</h3>
+      <div id="bleSavedList" class="media-list"></div>
+    </div>
+  </div>`;
+  bleRefresh();
+  bleTimer=setInterval(bleRefresh, 2000);
+}
+async function bleRefresh(){
+  try{
+    const s=await api("/api/ble/status");
+    const st=$("#bleStat");
+    if(st) st.textContent=s.status||(s.ready?"BLE Ready":"BLE Idle (click Scan to initialize)");
+    const auto=$("#bleAuto"); if(auto) auto.checked=!!s.autoReconnect;
+    const sbtn=$("#bleScanBtn");
+    if(sbtn){
+      sbtn.disabled=!!(s.scanning||s.connecting);
+      sbtn.textContent=s.scanning?"Scanning...":(s.connecting?"Connecting...":"Scan BLE Devices");
+    }
+
+    const cl=$("#bleConnList");
+    if(cl){
+      const conn=s.connected||[];
+      cl.innerHTML=conn.length ? conn.map(d=>`<div class="media-row">
+        <span class="m-tag">${esc(d.kind||"hid")}</span>
+        <span class="m-name">${esc(d.name||d.addr)}</span>
+        <span class="muted" style="font-size:11.5px">${esc(d.addr)} · ${d.reports||0} reports${d.rssi?` · ${d.rssi} dBm`:""}</span>
+        <select class="small" style="width:auto;padding:4px 8px" onchange="bleSetKind('${esc(d.addr)}',this.value)">
+          <option value="auto" ${d.configured==="auto"?"selected":""}>Auto (${esc(d.kind)})</option>
+          <option value="keyboard" ${d.configured==="keyboard"?"selected":""}>Keyboard</option>
+          <option value="mouse" ${d.configured==="mouse"?"selected":""}>Mouse</option>
+          <option value="gamepad" ${d.configured==="gamepad"?"selected":""}>Controller</option>
+        </select>
+        <button class="small danger" onclick="bleDisconnect('${esc(d.addr)}')">Disconnect</button>
+      </div>`).join("") : `<div class="muted" style="font-size:12.5px">No BLE devices currently connected.</div>`;
+    }
+
+    const sl=$("#bleScanList");
+    if(sl){
+      const sc=s.scanned||[];
+      sl.innerHTML=sc.length ? sc.map(d=>`<div class="media-row">
+        <span class="m-tag">${esc(d.guess&&d.guess!=="auto"?d.guess:(d.isHid?"hid":"ble"))}</span>
+        <span class="m-name">${esc(d.name||"(unnamed)")}</span>
+        <span class="muted" style="font-size:11.5px">${esc(d.addr)} · ${d.rssi} dBm</span>
+        ${d.connected
+          ? `<span class="badge ok">Connected</span>`
+          : `<button class="small primary" ${s.connecting?"disabled":""} onclick="bleConnect('${esc(d.addr)}',${d.addrType||0},'${esc(d.name||"")}','${esc(d.guess||"auto")}')">Connect &amp; Pair</button>`}
+      </div>`).join("") : `<div class="muted" style="font-size:12.5px">${s.scanning?"Scanning nearby BLE devices...":"No scan results yet. Put your peripheral in pairing mode and click Scan."}</div>`;
+    }
+
+    const sv=$("#bleSavedList");
+    if(sv){
+      const saved=s.saved||[];
+      sv.innerHTML=saved.length ? saved.map(d=>`<div class="media-row">
+        <span class="m-tag">${esc(d.kind||"hid")}</span>
+        <span class="m-name">${esc(d.name||d.addr)}</span>
+        <span class="muted" style="font-size:11.5px">${esc(d.addr)} · ${d.connected?"Connected":"Offline"}</span>
+        ${d.connected
+          ? `<button class="small" onclick="bleDisconnect('${esc(d.addr)}')">Disconnect</button>`
+          : `<button class="small primary" ${s.connecting?"disabled":""} onclick="bleConnect('${esc(d.addr)}',${d.addrType||0},'${esc(d.name||"")}','${esc(d.kind||"auto")}')">Connect</button>`}
+        <button class="small danger" onclick="bleForget('${esc(d.addr)}','${esc(d.name||d.addr)}')">Forget</button>
+      </div>`).join("") : `<div class="muted" style="font-size:12.5px">No paired BLE devices saved yet.</div>`;
+    }
+  }catch(e){}
+}
+async function bleScan(){
+  try{
+    const showAll=!!$("#bleShowAll")?.checked;
+    const r=await jpost("/api/ble/scan",{seconds:4, all:showAll});
+    if(r.ok){ toast("Scanning BLE devices (4s)..."); bleRefresh(); }
+    else toast(r.error||"Scan busy","err");
+  }catch(e){ toast("BLE scan failed","err"); }
+}
+async function bleConnect(addr, addrType, name, kind){
+  try{
+    const r=await jpost("/api/ble/connect",{addr, addrType, name, kind});
+    if(r.ok){ toast("Connecting to "+(name||addr)+"..."); bleRefresh(); }
+    else toast(r.error||"BLE busy","err");
+  }catch(e){ toast("Connect failed","err"); }
+}
+async function bleDisconnect(addr){
+  await jpost("/api/ble/disconnect",{addr});
+  toast("Disconnected "+addr);
+  bleRefresh();
+}
+async function bleForget(addr, label){
+  if(!(await confirmModal("Forget paired device "+label+"?"))) return;
+  await jpost("/api/ble/forget",{addr});
+  toast("Forgot "+label);
+  bleRefresh();
+}
+async function bleSetKind(addr, kind){
+  await jpost("/api/ble/type",{addr, kind});
+  toast("Device mode set to "+kind);
+  bleRefresh();
+}
+async function bleSetAuto(enabled){
+  await jpost("/api/ble/auto",{enabled});
+  toast("BLE auto-reconnect "+(enabled?"enabled":"disabled"));
+}
+
 /* ============================== ROUTER ================================ */
 const NAV=[
  ["tools","BadUSB","bolt"],["files","Files","folder"],
  ["ir","IR Remote","ir"],["display","Display","display"],
+ ["bluetooth","Bluetooth","ble"],
  ["wifiscan","WiFi Tools","wifi"],
  ["deauth","Deauth","deauth"],
  ["control","Live Control","keyboard"],["evilap","EvilAP","antenna"],
@@ -2432,7 +2561,7 @@ function buildNav(){
     + `<a href="#" id="logout" style="color:var(--err)">${icon("logout")} Logout</a>`;
 }
 function route(){
-  clearInterval(statusTimer); clearInterval(evilTimer); clearInterval(ctrlTimer); clearInterval(irTimer);
+  clearInterval(statusTimer); clearInterval(evilTimer); clearInterval(ctrlTimer); clearInterval(irTimer); clearInterval(bleTimer);
   const h=(location.hash||"#tools").slice(1);
   document.querySelectorAll("#nav a").forEach(a=>a.classList.toggle("active",a.dataset.h===h));
   const navEntry=NAV.find(([id])=>id===h)||NAV[0];
@@ -2441,6 +2570,7 @@ function route(){
   if(h==="files")filesView();
   else if(h==="ir")irView();
   else if(h==="display")displayView();
+  else if(h==="bluetooth")bluetoothView();
   else if(h==="wifiscan")wifiscanView();
   else if(h==="deauth")deauthView();
   else if(h==="control")controlView();

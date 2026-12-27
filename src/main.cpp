@@ -17,6 +17,7 @@
 #include "hw.h"
 #include "ir.h"
 #include "media.h"
+#include "ble_hid.h"
 #include <esp_ota_ops.h>
 #include "pins.h"
 #include "ducky.h"
@@ -154,6 +155,7 @@ void setup() {
     detectos::initHook();
     ir::init();
     media::init();
+    blehid::init();
 
     // USB HID device presence detection:
     // TinyUSB reports "connected" when a host enumerates/configures the CDC -
@@ -195,6 +197,7 @@ void loop() {
     if (g_state.thumbMode) { delay(100); return; }   // stealth: MSC only
     web::handle();
     evilap::handle();
+    blehid::handle();
     // Hotspot client connect indicator: 1.5 s solid teal LED (non-blocking)
     if (s_apClientJoined) {
         s_apClientJoined = false;

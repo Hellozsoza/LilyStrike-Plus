@@ -41,6 +41,10 @@ void hidModifier(const String& name, bool down);
 void hidMouseMove(int dx, int dy);
 void hidMouseButton(const String& b, bool down);     // "left","right","middle"
 void hidMouseScroll(int clicks);
+// Raw HID pass-through (used by BLE-to-USB HID dongle bridge)
+void hidKeyboardRaw(uint8_t modifiers, const uint8_t keys[6]);
+void hidMouseRaw(uint8_t buttons, int8_t dx, int8_t dy, int8_t wheel = 0, int8_t pan = 0);
+void hidGamepadRaw(int8_t x, int8_t y, int8_t z, int8_t rz, int8_t rx, int8_t ry, uint8_t hat, uint32_t buttons);
 
 bool isRunning();
 bool wasStopped();                  // stop() called since last run() began
