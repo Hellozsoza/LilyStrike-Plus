@@ -85,7 +85,7 @@ static void runScript(const String& name) {
     if (decryptFromFile(("/scripts/" + name + ".meta").c_str(), meta)) {
         String layout;
         extractJsonStr(meta, "layout", layout);
-        if (layout.length()) ducky::setLayout(layout);
+        ducky::setLayout(layout.length() ? layout : "hu_HU");
     }
     logLine("scheduler: running " + name);
     ducky::run(text, name);   // blocks loop() while typing; web stays responsive

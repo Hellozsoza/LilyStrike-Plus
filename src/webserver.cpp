@@ -352,7 +352,7 @@ static void metaIndexMigrate() {
                     if (!first) idx += ",";
                     first = false;
                     idx += "\"" + base + "\":{\"desc\":\"" + desc + "\",\"layout\":\"" +
-                           (layout.length() ? layout : String("en_US")) + "\"}";
+                           (layout.length() ? layout : String("hu_HU")) + "\"}";
                 }
                 SD_MMC.remove(("/scripts/" + fn).c_str());
             }
@@ -377,7 +377,7 @@ static void metaGet(const String& name, String& desc, String& layout) {
         extractJsonStr(entry, "layout", layout);
         if (desc.length() > 60) desc = desc.substring(0, 60);
     }
-    if (!layout.length()) layout = "en_US";
+    if (!layout.length()) layout = "hu_HU";
 }
 static void metaSet(const String& name, const String& desc, const String& layout) {
     String j = metaIndexLoad();
@@ -397,7 +397,7 @@ static void metaSet(const String& name, const String& desc, const String& layout
     }
     if (desc.length() || layout.length()) {
         String entry = "\"" + name + "\":{\"desc\":\"" + desc + "\",\"layout\":\"" +
-                       (layout.length() ? layout : String("en_US")) + "\"}";
+                       (layout.length() ? layout : String("hu_HU")) + "\"}";
         if (j.length() <= 2) j = "{" + entry + "}";
         else { j = j.substring(0, j.length() - 1) + (j.length() > 2 ? "," : "") + entry + "}"; }
     }

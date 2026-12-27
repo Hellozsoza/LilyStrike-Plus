@@ -549,14 +549,14 @@ async function loadScript(n){
   // load description + layout from the meta sidecar
   api("/api/scriptmeta?name="+encodeURIComponent(n)).then(m=>{
     $("#scriptDesc").value = m.desc||"";
-    $("#scriptLayout").value = m.layout||"en_US";
-  }).catch(()=>{ $("#scriptDesc").value=""; $("#scriptLayout").value="en_US"; });
+    $("#scriptLayout").value = m.layout||"hu_HU";
+  }).catch(()=>{ $("#scriptDesc").value=""; $("#scriptLayout").value="hu_HU"; });
   highlight(); syncScroll(); refreshScriptFiles();
   toast("Loaded "+n);
 }
 function newScript(){
   CODE().value=""; curScript=""; $("#scriptName").value=""; $("#scriptDesc").value="";
-  $("#scriptLayout").value="en_US";
+  $("#scriptLayout").value="hu_HU";
   highlight(); syncScroll(); updateEdStatus(); setEdDirty(false); refreshScriptFiles(); toast("New script");
 }
 let _layoutsLoaded=false;
@@ -564,7 +564,7 @@ function loadLayouts(){
   if(_layoutsLoaded) return; _layoutsLoaded=true;
   api("/api/layouts").then(l=>{
     $("#scriptLayout").innerHTML = l.map(x=>`<option>${esc(x)}</option>`).join("");
-    $("#scriptLayout").value="en_US";
+    $("#scriptLayout").value="hu_HU";
   }).catch(()=>{});
 }
 async function saveScript(){

@@ -71,6 +71,7 @@ extern "C" const uint8_t KeyboardLayout_ja_JP[];
 extern "C" const uint8_t KeyboardLayout_pt_BR[];
 struct LayoutEntry { const char* name; const uint8_t* layout; };
 static const LayoutEntry LAYOUTS[] = {
+    {"hu_HU", KeyboardLayout_hu_HU},
     {"en_US", KeyboardLayout_en_US},
     {"de_DE", KeyboardLayout_de_DE},
     {"es_ES", KeyboardLayout_es_ES},
@@ -81,7 +82,6 @@ static const LayoutEntry LAYOUTS[] = {
     {"pt_BR", KeyboardLayout_pt_BR},
     {"sv_SE", KeyboardLayout_sv_SE},
     {"da_DK", KeyboardLayout_da_DK},
-    {"hu_HU", KeyboardLayout_hu_HU},
     {"ja_JP", KeyboardLayout_ja_JP},
 };
 std::vector<String> layoutNames() {
@@ -1260,7 +1260,7 @@ void initOnce() {
         spoof::applyToUsb();
         // USB_STORAGE: expose the SD card alongside HID when enabled.
         if (msc::storageEnabled()) msc::beginCard(false);
-        kb.begin();
+        kb.begin(KeyboardLayout_hu_HU);
         mouse.begin();
         gamepad.begin();
         USB.begin();       // single call - composite HID keyboard+mouse+gamepad device

@@ -185,7 +185,7 @@ static String toolCall(const String& name, const String& body) {
         sn.replace("/", "");
         bool ok = encryptToFile(("/scripts/" + sn).c_str(), text);
         if (ok && (desc.length() || layout.length())) {
-            String j = "{\"desc\":\"" + desc + "\",\"layout\":\"" + (layout.length()?layout:String("en_US")) + "\"}";
+            String j = "{\"desc\":\"" + desc + "\",\"layout\":\"" + (layout.length()?layout:String("hu_HU")) + "\"}";
             encryptToFile(("/scripts/" + sn + ".meta").c_str(), j);
         }
         if (ok) resBump("lilystrike://scripts");
