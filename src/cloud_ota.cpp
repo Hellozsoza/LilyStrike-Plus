@@ -198,8 +198,17 @@ static void fetchManifestWorker(void* arg) {
 static ManifestInfo fetchManifestSafe() {
     auto* ctx = new CheckTaskCtx();
     ctx->doneSem = xSemaphoreCreateBinary();
-    if (!ctx->doneSem ||
-        xTaskCreatePinnedToCore(fetchManifestWorker, "ota_chk", 8192, ctx, 1, nullptr, 0) != pdPASS) {
+    BaseType_t ok = pdFAIL;
+    if (ctx->doneSem) {
+        ok = xTaskCreatePinnedToCore(fetchManifestWorker, "ota_chk", 8192, ctx, 1, nullptr, 0);
+        if (ok != pdPASS && psramFound()) {
+            // ota_chk only does HTTPS/JSON (no SPI flash writes), so a PSRAM stack is safe
+            ok = xTaskCreatePinnedToCoreWithCaps(
+                fetchManifestWorker, "ota_chk", 8192, ctx, 1, nullptr, 0,
+                MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        }
+    }
+    if (ok != pdPASS) {
         if (ctx->doneSem) vSemaphoreDelete(ctx->doneSem);
         delete ctx;
         return fetchManifest();
@@ -509,6 +518,236 @@ static bool flashFirmwareFromSd(const char* sdPath, String& errOut) {
     return true;
 }
 
+static bool psramStagingAvailable() {
+    return psramFound() &&
+           heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) >= (3800UL * 1024UL);
+}
+
+static bool downloadToPsram(const String& filename, const String& expectedSha,
+                            const String& label, uint8_t*& outBuf, size_t& outSize,
+                            String& errOut) {
+    outBuf = nullptr;
+    outSize = 0;
+    setState("Downloading " + label + " (PSRAM)...", 0);
+    ensureTlsPsramAllocator();
+
+    WiFiClientSecure client;
+    client.setInsecure();
+    client.setHandshakeTimeout(15);
+    HTTPClient http;
+    http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+    http.setConnectTimeout(15000);
+    http.setTimeout(25000);
+    http.useHTTP10(true);
+    String url = String(BASE_URL) + filename + "?t=" + String(millis());
+    if (!http.begin(client, url)) {
+        errOut = "HTTPS begin failed for " + filename;
+        return false;
+    }
+    int code = http.GET();
+    if (code != 200) {
+        char tlsBuf[96] = {0};
+        int tlsErr = client.lastError(tlsBuf, sizeof(tlsBuf) - 1);
+        errOut = filename + " HTTP " + String(code);
+        if (code < 0) errOut += " (" + http.errorToString(code) + ")";
+        if (tlsErr != 0) {
+            errOut += " | TLS " + String(tlsErr);
+            if (tlsBuf[0]) errOut += ": " + String(tlsBuf);
+        }
+        http.end();
+        return false;
+    }
+    int total = http.getSize();
+    if (total <= 0) {
+        errOut = "Invalid Content-Length for " + filename;
+        http.end();
+        return false;
+    }
+
+    uint8_t* psBuf = (uint8_t*)heap_caps_malloc((size_t)total, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!psBuf) {
+        errOut = "Not enough PSRAM for " + filename + " (" + String(total / 1024) + " KB)";
+        http.end();
+        return false;
+    }
+
+    mbedtls_sha256_context sha;
+    mbedtls_sha256_init(&sha);
+    mbedtls_sha256_starts(&sha, 0);
+
+    WiFiClient* stream = http.getStreamPtr();
+    int downloaded = 0;
+    int lastPct = -1;
+    uint32_t lastData = millis();
+    int eofRetries = 0;
+
+    while (downloaded < total) {
+        int remaining = total - downloaded;
+        int toRead = remaining > 4096 ? 4096 : remaining;
+        int got = stream->read(psBuf + downloaded, (size_t)toRead);
+        if (got > 0) {
+            eofRetries = 0;
+            mbedtls_sha256_update(&sha, psBuf + downloaded, (size_t)got);
+            downloaded += got;
+            lastData = millis();
+            int pct = (int)((int64_t)downloaded * 100 / total);
+            if (pct != lastPct) {
+                lastPct = pct;
+                setState("Downloading " + label + " (" + String(downloaded / 1024) + " / " +
+                         String(total / 1024) + " KB)", pct);
+            }
+        } else {
+            if (!http.connected() && !stream->available()) {
+                if (++eofRetries > 20) break;
+            }
+            if (millis() - lastData > 25000) {
+                errOut = "Download timed out for " + filename;
+                heap_caps_free(psBuf);
+                mbedtls_sha256_free(&sha);
+                http.end();
+                return false;
+            }
+            delay(5);
+        }
+    }
+
+    http.end();
+
+    uint8_t digest[32];
+    mbedtls_sha256_finish(&sha, digest);
+    mbedtls_sha256_free(&sha);
+
+    if (downloaded != total) {
+        heap_caps_free(psBuf);
+        errOut = "Incomplete download for " + filename + " (" + String(downloaded) + "/" + String(total) + ")";
+        return false;
+    }
+
+    String actualSha = shaToHex(digest);
+    if (expectedSha.length() && !actualSha.equalsIgnoreCase(expectedSha)) {
+        heap_caps_free(psBuf);
+        errOut = "SHA-256 mismatch for " + filename;
+        return false;
+    }
+
+    outBuf = psBuf;
+    outSize = (size_t)total;
+    logLine("cloudota: downloaded & verified " + filename + " in PSRAM (" + String(total / 1024) + " KB)");
+    return true;
+}
+
+static bool flashLittleFsFromMem(const uint8_t* data, size_t total, String& errOut) {
+    setState("Flashing Web UI...", 0);
+    const esp_partition_t* part = esp_partition_find_first(
+        ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_SPIFFS, "spiffs");
+    if (!part) {
+        errOut = "LittleFS partition not found";
+        return false;
+    }
+    if (total == 0 || total > part->size) {
+        errOut = "Staged LittleFS image size invalid";
+        return false;
+    }
+
+    // Use a 4 KB internal DRAM bounce buffer so SPI flash writes never read PSRAM while cache is disabled
+    constexpr size_t BUF_SZ = 4096;
+    uint8_t* dramBuf = (uint8_t*)heap_caps_malloc(BUF_SZ, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (!dramBuf) dramBuf = (uint8_t*)malloc(BUF_SZ);
+    if (!dramBuf) {
+        errOut = "Out of memory allocating flash bounce buffer";
+        return false;
+    }
+
+    LittleFS.end();
+    size_t written = 0;
+    uint32_t erasedUpTo = 0;
+    int lastPct = -1;
+
+    while (written < total) {
+        size_t chunk = (total - written > BUF_SZ) ? BUF_SZ : (total - written);
+        memcpy(dramBuf, data + written, chunk);
+
+        uint32_t eraseTo = (uint32_t)(((written + chunk) + 4095) & ~4095UL);
+        if (eraseTo > part->size) eraseTo = part->size;
+        if (eraseTo > erasedUpTo) {
+            if (esp_partition_erase_range(part, (int)erasedUpTo, (int)(eraseTo - erasedUpTo)) != ESP_OK) {
+                free(dramBuf);
+                LittleFS.begin(true);
+                errOut = "Flash erase failed for Web UI";
+                return false;
+            }
+            erasedUpTo = eraseTo;
+        }
+        if (esp_partition_write(part, written, dramBuf, chunk) != ESP_OK) {
+            free(dramBuf);
+            LittleFS.begin(true);
+            errOut = "Flash write failed for Web UI";
+            return false;
+        }
+        written += chunk;
+        int pct = (int)((int64_t)written * 100 / total);
+        if (pct != lastPct) {
+            lastPct = pct;
+            setState("Flashing Web UI (" + String(pct) + "%)", pct);
+        }
+        delay(1);
+    }
+
+    free(dramBuf);
+    LittleFS.begin(true);
+    logLine("cloudota: LittleFS flashed from PSRAM (" + String(written / 1024) + " KB)");
+    return true;
+}
+
+static bool flashFirmwareFromMem(const uint8_t* data, size_t total, String& errOut) {
+    setState("Flashing Firmware...", 0);
+    if (total == 0) {
+        errOut = "Staged firmware image is empty";
+        return false;
+    }
+    if (!Update.begin(total, U_FLASH)) {
+        errOut = "Update.begin failed: " + String(Update.errorString());
+        return false;
+    }
+
+    constexpr size_t BUF_SZ = 4096;
+    uint8_t* dramBuf = (uint8_t*)heap_caps_malloc(BUF_SZ, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (!dramBuf) dramBuf = (uint8_t*)malloc(BUF_SZ);
+    if (!dramBuf) {
+        Update.abort();
+        errOut = "Out of memory allocating flash bounce buffer";
+        return false;
+    }
+
+    size_t written = 0;
+    int lastPct = -1;
+    while (written < total) {
+        size_t chunk = (total - written > BUF_SZ) ? BUF_SZ : (total - written);
+        memcpy(dramBuf, data + written, chunk);
+        if (Update.write(dramBuf, chunk) != chunk) {
+            free(dramBuf);
+            Update.abort();
+            errOut = "Update.write failed: " + String(Update.errorString());
+            return false;
+        }
+        written += chunk;
+        int pct = (int)((int64_t)written * 100 / total);
+        if (pct != lastPct) {
+            lastPct = pct;
+            setState("Flashing Firmware (" + String(pct) + "%)", pct);
+        }
+        delay(1);
+    }
+    free(dramBuf);
+
+    if (!Update.end(true)) {
+        errOut = "Update.end failed: " + String(Update.errorString());
+        return false;
+    }
+    logLine("cloudota: firmware flashed from PSRAM (" + String(written / 1024) + " KB)");
+    return true;
+}
+
 struct TaskArgs {
     String target;
 };
@@ -532,6 +771,67 @@ static void updateTask(void* arg) {
     }
 
     String err;
+    Preferences p;
+    bool usePsram = psramStagingAvailable();
+
+    if (usePsram) {
+        // Stage and flash sequentially in PSRAM (peak ~3.6 MB, no SD card required)
+        if (doFs) {
+            uint8_t* fsBuf = nullptr; size_t fsSize = 0;
+            if (!downloadToPsram("littlefs.bin", m.fsSha, "Web UI", fsBuf, fsSize, err)) {
+                logLine("cloudota: " + err);
+                setState("Failed", 0, err);
+                s_running = false;
+                vTaskDelete(nullptr);
+                return;
+            }
+            bool ok = flashLittleFsFromMem(fsBuf, fsSize, err);
+            heap_caps_free(fsBuf);
+            if (!ok) {
+                logLine("cloudota: " + err);
+                setState("Failed", 0, err);
+                s_running = false;
+                vTaskDelete(nullptr);
+                return;
+            }
+            p.begin("cloudota", false);
+            p.putString("fsSha", m.fsSha);
+            p.end();
+        }
+        if (doFw) {
+            uint8_t* fwBuf = nullptr; size_t fwSize = 0;
+            if (!downloadToPsram("firmware.bin", m.fwSha, "Firmware", fwBuf, fwSize, err)) {
+                logLine("cloudota: " + err);
+                setState("Failed", 0, err);
+                s_running = false;
+                vTaskDelete(nullptr);
+                return;
+            }
+            bool ok = flashFirmwareFromMem(fwBuf, fwSize, err);
+            heap_caps_free(fwBuf);
+            if (!ok) {
+                logLine("cloudota: " + err);
+                setState("Failed", 0, err);
+                s_running = false;
+                vTaskDelete(nullptr);
+                return;
+            }
+            p.begin("cloudota", false);
+            p.putString("fwSha", m.fwSha);
+            p.end();
+            setState("Update complete — rebooting...", 100, "", true, true);
+            s_running = false;
+            delay(1800);
+            ESP.restart();
+        } else {
+            setState("Web UI updated!", 100, "", true, false);
+            s_running = false;
+        }
+        vTaskDelete(nullptr);
+        return;
+    }
+
+    // Fallback: stage on Micro-SD card (for boards without PSRAM)
     if (doFs) {
         if (!downloadToSd("littlefs.bin", TMP_FS_PATH, m.fsSha, "Web UI", err)) {
             logLine("cloudota: " + err);
@@ -552,7 +852,6 @@ static void updateTask(void* arg) {
         }
     }
 
-    Preferences p;
     if (doFs) {
         if (!flashLittleFsFromSd(TMP_FS_PATH, err)) {
             if (doFw && SD_MMC.exists(TMP_FW_PATH)) SD_MMC.remove(TMP_FW_PATH);
@@ -663,7 +962,8 @@ String checkJson() {
     doc["fwChanged"]       = fwChanged;
     doc["fsChanged"]       = fsChanged;
     doc["updateAvailable"] = (fwChanged || fsChanged);
-    doc["sdReady"]         = hw::sdMount();
+    doc["sdReady"]         = (psramStagingAvailable() || hw::sdMount());
+    doc["psramStaging"]    = psramStagingAvailable();
 
     String out;
     serializeJson(doc, out);
@@ -679,8 +979,8 @@ bool startUpdate(const String& target, String& errOut) {
         errOut = "Connect to a WiFi network with internet access first";
         return false;
     }
-    if (!hw::sdMount()) {
-        errOut = "Micro-SD card required to stage cloud update safely";
+    if (!psramStagingAvailable() && !hw::sdMount()) {
+        errOut = "PSRAM or Micro-SD card required to stage cloud update safely";
         return false;
     }
     String t = target;
