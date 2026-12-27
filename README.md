@@ -55,7 +55,7 @@ LilyStrike turns a $10-looking USB dongle into a complete offensive-security too
 
 ### 1. Flash (easiest: browser)
 
-Open the [Web Flasher](https://hellozsoza.github.io/LilyStrike/) in Chrome or Edge,
+Open the [Web Flasher](https://hellozsoza.github.io/LilyStrike-Plus/) in Chrome or Edge,
 plug the T-Dongle-S3 Plus in (hold **BOOT** while plugging in if the serial port does not appear),
 click **Connect & Install** — patched v1.1.0-plus firmware + web UI install in one pass. No toolchain needed.
 (Re-flash/update also possible later over WiFi from the web UI.)
@@ -130,7 +130,7 @@ The [`flasher/`](flasher/) folder is a self-contained browser flasher
 (ESP Web Tools): open the page in Chrome/Edge, click Connect, and the
 firmware + web UI install over USB in one pass — no PlatformIO needed.
 
-- **Live now**: [LilyStrike Plus Web Flasher](https://hellozsoza.github.io/LilyStrike/)
+- **Live now**: [LilyStrike Plus Web Flasher](https://hellozsoza.github.io/LilyStrike-Plus/)
   (GitHub Pages, rebuilt per release with `python3 tools/package_flasher.py`).
 - **Localhost**: `python3 flasher/serve.py` → http://localhost:8722
   (localhost counts as a secure context, so Web Serial works).
