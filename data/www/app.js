@@ -2042,8 +2042,11 @@ function displayView(){
       <div id="scrInfo" class="muted" style="font-size:12px"></div>
     </div>
     <div class="setcard"><h3>${icon("display")} Quick Text</h3>
-      <p class="desc">Draw custom text on the built-in 160×80 ST7735 screen.</p>
-      <label>Text<input id="scrTxt" placeholder="Hello LilyStrike"></label>
+      <p class="desc">Draw custom Unicode text on the built-in 160×80 ST7735 screen (supports Hungarian áéíóöőúüű &amp; full-color emojis).</p>
+      <label>Text<textarea id="scrTxt" rows="2" placeholder="Szia! Árvíztűrő tükörfúrógép 🔥🇭🇺" style="resize:vertical"></textarea></label>
+      <div style="display:flex;gap:4px;flex-wrap:wrap;margin:-4px 0 8px">
+        ${["🔥","😀","😎","❤️","✅","❌","💀","🚀","🎮","⚡","⚠️","🇭🇺"].map(e=>`<button type="button" class="small" style="padding:3px 7px;font-size:14px" onclick="const t=$('#scrTxt');t.value+=this.textContent;t.focus()">${e}</button>`).join("")}
+      </div>
       <div style="display:flex;gap:12px;align-items:center;margin-bottom:10px">
         <label style="margin:0">Text <input type="color" id="scrFg" value="#fe8019" style="width:44px;height:30px;padding:2px"></label>
         <label style="margin:0">BG <input type="color" id="scrBg" value="#282828" style="width:44px;height:30px;padding:2px"></label>

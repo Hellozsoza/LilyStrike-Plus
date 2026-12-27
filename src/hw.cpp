@@ -10,6 +10,7 @@
 // ============================================================================
 #include "hw.h"
 #include "media.h"
+#include "utf8_font.h"
 #include "crypt.h"
 #include "pins.h"
 #include "config.h"
@@ -255,113 +256,7 @@ void screenText(const String& t, uint16_t fg565, uint16_t bg565) {
     s_showingText = true;
     if (!tft) return;
     tftLock();
-    tft->fillScreen(bg565);
-    tft->setTextColor(fg565, bg565);
-    tft->setTextWrap(false);
-
-    const int16_t W = tft->width();
-    const int16_t H = tft->height();
-    const int16_t padX = 4;
-    const int16_t padY = 4;
-    const int16_t maxW = W - padX * 2;
-    const int16_t maxH = H - padY * 2;
-
-    // Word-wrap helper for a given max characters per line
-    auto wrapText = [&](int maxCols) -> std::vector<String> {
-        std::vector<String> lines;
-        if (maxCols < 1) maxCols = 1;
-        int start = 0;
-        const int len = t.length();
-        while (start <= len) {
-            int nl = t.indexOf('\n', start);
-            String para = (nl < 0) ? t.substring(start) : t.substring(start, nl);
-            if (para.length() == 0) {
-                lines.push_back("");
-            } else {
-                int p = 0;
-                const int plen = para.length();
-                while (p < plen) {
-                    while (p < plen && para[p] == ' ' && p > 0) p++;
-                    if (p >= plen) break;
-                    int rem = plen - p;
-                    if (rem <= maxCols) {
-                        String seg = para.substring(p);
-                        seg.trim();
-                        lines.push_back(seg);
-                        break;
-                    }
-                    // Look for last space within maxCols
-                    int brk = -1;
-                    for (int k = p + maxCols; k > p; --k) {
-                        if (para[k] == ' ') { brk = k; break; }
-                    }
-                    if (brk > p) {
-                        String seg = para.substring(p, brk);
-                        seg.trim();
-                        lines.push_back(seg);
-                        p = brk + 1;
-                    } else {
-                        // Hard-break long word
-                        lines.push_back(para.substring(p, p + maxCols));
-                        p += maxCols;
-                    }
-                }
-            }
-            if (nl < 0) break;
-            start = nl + 1;
-        }
-        if (lines.empty()) lines.push_back("");
-        return lines;
-    };
-
-    // Pick the largest integer font scale (6..1) where wrapped text fits both W and H
-    int bestSz = 1;
-    std::vector<String> bestLines;
-    for (int sz = 6; sz >= 1; --sz) {
-        int charW = 6 * sz;
-        int lineGap = (sz > 1) ? 2 : 1;
-        int lineStep = 8 * sz + lineGap;
-        int maxCols = maxW / charW;
-        if (maxCols < 1) {
-            if (sz > 1) continue;
-            maxCols = 1;
-        }
-        std::vector<String> lines = wrapText(maxCols);
-        int totalH = (int)lines.size() * lineStep - lineGap;
-        bool widthOk = true;
-        for (const auto& ln : lines) {
-            int pxW = (int)ln.length() * charW - sz; // drop trailing 1-col spacing
-            if (pxW > maxW) { widthOk = false; break; }
-        }
-        if (sz == 1 || (widthOk && totalH <= maxH)) {
-            bestSz = sz;
-            bestLines = std::move(lines);
-            break;
-        }
-    }
-
-    int charW = 6 * bestSz;
-    int lineGap = (bestSz > 1) ? 2 : 1;
-    int lineStep = 8 * bestSz + lineGap;
-    int maxVisible = (maxH + lineGap) / lineStep;
-    if (maxVisible < 1) maxVisible = 1;
-    int drawCount = (int)bestLines.size();
-    if (drawCount > maxVisible) drawCount = maxVisible;
-
-    int totalH = drawCount * lineStep - lineGap;
-    int16_t startY = (H - totalH) / 2;
-    if (startY < 0) startY = 0;
-
-    tft->setTextSize(bestSz);
-    for (int i = 0; i < drawCount; ++i) {
-        const String& ln = bestLines[i];
-        int pxW = ln.length() ? ((int)ln.length() * charW - bestSz) : 0;
-        int16_t x = (W - pxW) / 2;
-        if (x < 0) x = 0;
-        int16_t y = startY + i * lineStep;
-        tft->setCursor(x, y);
-        tft->print(ln);
-    }
+    utf8font::drawCenteredText(tft, t, fg565, bg565);
     tftUnlock();
 }
 
