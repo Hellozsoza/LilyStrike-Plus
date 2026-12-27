@@ -5,6 +5,7 @@
 #include "ble_hid.h"
 #include "config.h"
 #include "ducky.h"
+#include "hw.h"
 #include "version.h"
 #include "webserver.h"
 #include "websrv_shim.h"
@@ -247,6 +248,10 @@ static void rpcWorkerTask(void*) {
     }
 }
 
+static volatile bool s_connBlinkTrigger = false;
+static uint8_t       s_connBlinkStep    = 0;     // 0 = idle, 1..6 = 3 blinks (on/off pairs)
+static uint32_t      s_connBlinkAt      = 0;
+
 // ---- NimBLE Server & Characteristic Callbacks -------------------------------
 class AppServerCallbacks : public NimBLEServerCallbacks {
     void onConnect(NimBLEServer* pServer, NimBLEConnInfo& connInfo) override {
@@ -256,6 +261,7 @@ class AppServerCallbacks : public NimBLEServerCallbacks {
         if (s_connMtu < 23) s_connMtu = 23;
         s_rxActive   = false;
         s_rxBuf      = "";
+        s_connBlinkTrigger = true;
         updateInfoChar();
         logLine("bleapp: phone connected (" + String(connInfo.getAddress().toString().c_str()) +
                 ", MTU " + String(s_connMtu) + ")");
@@ -415,7 +421,41 @@ void init() {
     logLine("bleapp: GATT Companion Server advertising as LilyStrike-Plus");
 }
 
+static void tickConnectBlink() {
+    static const RGB BLINK_PINK  = {0xFF, 0x20, 0x90};
+    static const RGB BLINK_GREEN = {0x00, 0xE8, 0x38};
+    static constexpr uint32_t ON_MS  = 150;
+    static constexpr uint32_t OFF_MS = 110;
+
+    if (s_connBlinkTrigger) {
+        s_connBlinkTrigger = false;
+        s_connBlinkStep = 1;
+        s_connBlinkAt = millis();
+        hw::ledSet(BLINK_PINK); // Blink 1: Pink ON
+        return;
+    }
+    if (s_connBlinkStep == 0) return;
+
+    uint32_t elapsed = millis() - s_connBlinkAt;
+    bool isOnStep = (s_connBlinkStep % 2 == 1);
+    if (elapsed < (isOnStep ? ON_MS : OFF_MS)) return;
+
+    s_connBlinkStep++;
+    s_connBlinkAt = millis();
+    switch (s_connBlinkStep) {
+        case 2: hw::ledOff();            break; // Blink 1 OFF
+        case 3: hw::ledSet(BLINK_GREEN); break; // Blink 2: Green ON
+        case 4: hw::ledOff();            break; // Blink 2 OFF
+        case 5: hw::ledSet(BLINK_PINK);  break; // Blink 3: Pink ON
+        case 6: hw::ledOff();            // Blink 3 OFF -> done
+        default:
+            s_connBlinkStep = 0;
+            break;
+    }
+}
+
 void handle() {
+    tickConnectBlink();
     if (!s_hidQueue) return;
     HidPacket pkt;
     int processed = 0;
