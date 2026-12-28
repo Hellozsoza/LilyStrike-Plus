@@ -2273,11 +2273,11 @@ void handle() {
                 p.end();
             }
         }
-        // AP-connected indicator: 1.5 s solid orange LED + show LAN IP on screen
+        // AP-connected indicator: 1.5 s solid orange LED + refresh/open IP / Status UI page
         const RGB staOrange = {0xFF, 0x48, 0x00};
         hw::ledNotify(staOrange, 1500);
-        hw::screenOn();
-        hw::screenText(ipStr);
+        if (physui::isActive()) physui::requestRedraw(physui::PAGE_STATUS);
+        else physui::setPage(physui::PAGE_STATUS);
         logLine(String("wifi: LAN connected to \"") + connSsid + "\" at http://" +
                 ipStr + " (or http://" + cfg.hostname + ".local)");
         configTime(0, 0, "pool.ntp.org", "time.nist.gov");

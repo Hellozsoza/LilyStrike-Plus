@@ -202,6 +202,11 @@ void setup() {
     }
 
     if (cfg.ledOnBoot) { RGB p = {0x80, 0x00, 0xC0}; hw::ledSet(p); }   // purple
+
+    // Load Physical UI on the IP / Status stats screen at boot
+    if (sdOk) {
+        physui::setPage(physui::PAGE_STATUS);
+    }
 }
 
 void loop() {
