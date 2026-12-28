@@ -1045,7 +1045,7 @@ RunResult run(const String& scriptText, const String& name) {
                 }
                 // NTP: real clock makes scheduler 'at' entries usable and log
                 // timestamps absolute. Non-blocking; resyncs hourly below.
-                configTime(0, 0, "pool.ntp.org", "time.google.com");
+                configTzTime("CET-1CEST,M3.5.0,M10.5.0/3", "pool.ntp.org", "time.google.com");
                 s_lastNtp = millis();
                 // Confirm stability: if it drops within 5s, report it
                 delay(5000);
@@ -1195,7 +1195,7 @@ RunResult run(const String& scriptText, const String& name) {
         // hourly NTP resync while online (cheap, non-blocking)
         if (s_lastNtp && millis() - s_lastNtp > 3600000UL &&
             WiFi.status() == WL_CONNECTED) {
-            configTime(0, 0, "pool.ntp.org", "time.google.com");
+            configTzTime("CET-1CEST,M3.5.0,M10.5.0/3", "pool.ntp.org", "time.google.com");
             s_lastNtp = millis();
         }
         if (executed) res.linesRun++;

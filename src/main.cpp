@@ -122,6 +122,8 @@ void setup() {
     }
 
     configLoad(g_state.safeMode);   // true = ignore NVS, use defaults
+    setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3", 1);
+    tzset();
     theme::init();                  // load saved screen + Web UI theme palette
     if (g_state.safeMode)
         logLine("SAFE MODE: 3+ consecutive failed boots - running with DEFAULTS (your saved settings are untouched)");

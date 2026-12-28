@@ -30,7 +30,7 @@ std::vector<Entry>& entries() { return s_entries; }
 
 static void startNtp() {
     if (s_ntpStarted) return;
-    configTime(0, 0, "pool.ntp.org", "time.nist.gov");
+    configTzTime("CET-1CEST,M3.5.0,M10.5.0/3", "pool.ntp.org", "time.nist.gov");
     s_ntpStarted = true;
     logLine("scheduler: NTP started");
 }

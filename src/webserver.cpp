@@ -2280,7 +2280,7 @@ void handle() {
         else physui::setPage(physui::PAGE_STATUS);
         logLine(String("wifi: LAN connected to \"") + connSsid + "\" at http://" +
                 ipStr + " (or http://" + cfg.hostname + ".local)");
-        configTime(0, 0, "pool.ntp.org", "time.nist.gov");
+        configTzTime("CET-1CEST,M3.5.0,M10.5.0/3", "pool.ntp.org", "time.nist.gov");
         tunnel::loadAndMaybeStart();
         wsPushStatus();
     }

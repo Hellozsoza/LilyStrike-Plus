@@ -25,17 +25,17 @@
         {
           "path": "firmware.bin",
           "offset": 65536,
-          "sha256": "e0d3fa911a844185987b0f4907263cb4512800cec45059ea6441db09b0e92248"
+          "sha256": "84c6273c23dc5d1cd46032f4def7a0c420d8d44bb5ad06654254f2a1fe2686fc"
         },
         {
           "path": "littlefs.bin",
           "offset": 13172736,
-          "sha256": "28b04d265cb6c699e9bf39afc29e5372ff396805817aff606b86687b8fe1a13e"
+          "sha256": "b047bf9bf462faccda34031818399e8fe4b70cff848ba5717908fca0f154e528"
         }
       ]
     }
   ],
-  "appSha256": "ce7ba0e8e7c76da90f02c93f3315fb4a571bc592432b99dd41bf5b3e2bf09027",
+  "appSha256": "ad3ca4ac0af404418c1db48f5c42ccc2314cd2226d7ea7cf42a26b5bfdd9f5d4",
   "webuiHash": "c8ebaad8dcc13fc2",
-  "builtAt": "2026-12-28T14:23:10Z"
+  "builtAt": "2026-12-28T15:12:46Z"
 }
