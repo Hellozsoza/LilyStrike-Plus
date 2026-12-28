@@ -5,6 +5,7 @@
 #include "ble_hid.h"
 #include "config.h"
 #include "hw.h"
+#include "phys_ui.h"
 #include "util.h"
 #include <NimBLEDevice.h>
 #include <ArduinoJson.h>
@@ -222,11 +223,13 @@ static void scanTask(void* param) {
 
         appendCsvRows(csvBatch);
         if (!s_continuous) break;
+        physui::requestRedraw(physui::PAGE_BLE);
         vTaskDelay(pdMS_TO_TICKS(300));
     } while (!s_stopReq);
 
     s_running = false;
     s_stopReq = false;
+    physui::requestRedraw(physui::PAGE_BLE);
     vTaskDelete(nullptr);
 }
 
@@ -247,6 +250,7 @@ bool start(uint32_t durationSec, bool continuous, bool logToSd) {
         return false;
     }
     logLine("blescan: started passive scan (" + String(continuous ? "continuous" : String(durationSec) + "s") + ")");
+    physui::requestRedraw(physui::PAGE_BLE);
     return true;
 }
 
@@ -255,6 +259,7 @@ void stop() {
     if (s_running) {
         NimBLEDevice::getScan()->stop();
     }
+    physui::requestRedraw(physui::PAGE_BLE);
 }
 
 bool isRunning() { return s_running; }

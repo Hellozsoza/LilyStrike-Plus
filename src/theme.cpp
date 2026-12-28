@@ -224,9 +224,7 @@ bool applyJson(const String& body, String& errOut) {
     rebuildScreen565();
     saveToNvs();
     configSaveToSD();
-    if (physui::isActive()) {
-        physui::setPage(physui::currentPage()); // immediate redraw with new colors
-    }
+    physui::requestRedraw();
     logLine(String("theme: updated (web=") + s_cfg.preset + ", screen=" +
             (s_cfg.sync ? s_cfg.preset : s_cfg.screenPreset) + ")");
     return true;

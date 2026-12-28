@@ -1454,6 +1454,9 @@ static void hMediaShow() {
     String path;
     if (!extractJsonStr(server.arg("plain"), "path", path) || !path.length())
         return jsonErr(400, "missing path");
+    desktimer::setShowOnScreen(false);
+    totp::displayOnScreen(-1);
+    physui::releaseScreen();
     if (!media::showFile(path)) return jsonErr(400, media::lastError());
     json(200, "{\"ok\":true,\"current\":\"" + path + "\"}");
 }
@@ -1957,6 +1960,16 @@ static void hPhysUiSet() {
     deserializeJson(doc, server.arg("plain"));
     int page = doc["page"] | 0;
     physui::setPage((uint8_t)constrain(page, 0, (int)physui::PAGE_COUNT - 1));
+    json(200, physui::statusJson());
+}
+static void hPhysUiRefresh() {
+    requireAuth(); if (!isAuthed()) return;
+    JsonDocument doc;
+    uint8_t target = physui::PAGE_COUNT;
+    if (server.arg("plain").length() && !deserializeJson(doc, server.arg("plain")) && doc["page"].is<int>()) {
+        target = (uint8_t)constrain(doc["page"].as<int>(), 0, (int)physui::PAGE_COUNT);
+    }
+    physui::requestRedraw(target);
     json(200, physui::statusJson());
 }
 
@@ -2489,6 +2502,7 @@ void setupRoutes() {
     // Multi-page Physical UI
     server.on("/api/physui", HTTP_GET, hPhysUiGet);
     server.on("/api/physui", HTTP_POST, hPhysUiSet);
+    server.on("/api/physui/refresh", HTTP_POST, hPhysUiRefresh);
     server.on("/api/theme", HTTP_GET, hThemeGet);
     server.on("/api/theme", HTTP_POST, hThemeSet);
     server.on("/api/settings", HTTP_POST, hSettings);

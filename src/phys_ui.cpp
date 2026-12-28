@@ -21,10 +21,10 @@ namespace physui {
 
 namespace {
 
-static uint8_t  s_page       = PAGE_OFF;
-static size_t   s_totpIdx    = 0;
-static uint32_t s_lastDrawMs = 0;
-static bool     s_dirty      = false;
+static uint8_t  s_page         = PAGE_OFF;
+static size_t   s_totpIdx      = 0;
+static time_t   s_lastClockSec = 0;
+static bool     s_dirty        = false;
 
 // Dynamic screen theme palette (loaded from theme::screenColors())
 #define C_BG     (theme::screenColors().bg)
@@ -337,7 +337,7 @@ static void renderNow() {
         default: break;
     }
     hw::tftUnlock();
-    s_lastDrawMs = millis();
+    if (s_page == PAGE_CLOCK) s_lastClockSec = time(nullptr);
     s_dirty = false;
 }
 
@@ -347,10 +347,24 @@ void setPage(uint8_t page) {
     if (page >= PAGE_COUNT) page = PAGE_OFF;
     s_page = page;
     if (s_page == PAGE_OFF) {
+        desktimer::setShowOnScreen(false);
+        totp::displayOnScreen(-1);
         hw::screenOff();
     } else {
         s_dirty = true;
         renderNow();
+    }
+}
+
+void releaseScreen() {
+    s_page  = PAGE_OFF;
+    s_dirty = false;
+}
+
+void requestRedraw(uint8_t page) {
+    if (s_page == PAGE_OFF) return;
+    if (page == PAGE_COUNT || page == s_page) {
+        s_dirty = true;
     }
 }
 
@@ -369,9 +383,15 @@ void renderStandaloneTimer() {
 
 void handle() {
     if (s_page == PAGE_OFF) return;
-    uint32_t interval = (s_page == PAGE_TIMER && (desktimer::isRunning() || desktimer::isAlarmActive()))
-                      ? 200UL : 1000UL;
-    if (s_dirty || (millis() - s_lastDrawMs) >= interval) {
+    // Clock ticks only when the real second changes (never when unsynced)
+    if (s_page == PAGE_CLOCK) {
+        time_t now = time(nullptr);
+        if (now >= 1700000000 && now != s_lastClockSec) {
+            s_dirty = true;
+        }
+    }
+    // Event-driven: only redraw when a program explicitly called requestRedraw()
+    if (s_dirty) {
         renderNow();
     }
 }
@@ -411,6 +431,9 @@ void onDoublePress() {
         s_dirty = true;
     } else if (s_page == PAGE_TIMER) {
         desktimer::togglePause();
+        s_dirty = true;
+    } else if (s_page == PAGE_STATUS || s_page == PAGE_MEM) {
+        // On-demand refresh for status/memory stats
         s_dirty = true;
     } else {
         setPage(PAGE_TIMER);

@@ -9,8 +9,11 @@
 // BTN  : BOOT GPIO0, active LOW, simple debounce.
 // ============================================================================
 #include "hw.h"
+#include "desk_timer.h"
 #include "media.h"
+#include "phys_ui.h"
 #include "theme.h"
+#include "totp.h"
 #include "utf8_font.h"
 #include "crypt.h"
 #include "pins.h"
@@ -227,6 +230,9 @@ void flipScreen() {
 
 void screenOff() {
     media::stop();
+    desktimer::setShowOnScreen(false);
+    totp::displayOnScreen(-1);
+    physui::releaseScreen();
     // After ledcAttach() the pin is PWM-owned: digitalWrite is ignored.
     // Must zero/detach the LEDC channel or "off" silently does nothing.
 #if ESP_ARDUINO_VERSION_MAJOR >= 3
@@ -246,6 +252,9 @@ static uint16_t s_progColor = 0;
 
 void screenClear() {
     media::clearCurrent();
+    desktimer::setShowOnScreen(false);
+    totp::displayOnScreen(-1);
+    physui::releaseScreen();
     s_showingText = false;
     s_lastText = "";
     s_progActive = false;
@@ -258,6 +267,9 @@ void screenClear() {
 
 void screenText(const String& t, uint16_t fg565, uint16_t bg565) {
     media::clearCurrent();
+    desktimer::setShowOnScreen(false);
+    totp::displayOnScreen(-1);
+    physui::releaseScreen();
     s_lastText = t;
     s_lastFg = fg565;
     s_lastBg = bg565;

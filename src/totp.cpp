@@ -6,6 +6,7 @@
 #include "crypt.h"
 #include "ducky.h"
 #include "hw.h"
+#include "phys_ui.h"
 #include "scheduler.h"
 #include <ArduinoJson.h>
 #include <LittleFS.h>
@@ -174,9 +175,20 @@ void init() {
 
 void syncClock(uint32_t epoch) {
     scheduler::setClock(epoch);
+    physui::requestRedraw(physui::PAGE_TOTP);
+    physui::requestRedraw(physui::PAGE_CLOCK);
 }
 
 void handle() {
+    // Push redraw to physical UI TOTP page only when the second actually ticks
+    if (physui::currentPage() == physui::PAGE_TOTP) {
+        time_t now = time(nullptr);
+        static uint32_t s_lastPhysSec = 0;
+        if (now >= 1700000000 && (uint32_t)now != s_lastPhysSec) {
+            s_lastPhysSec = (uint32_t)now;
+            physui::requestRedraw(physui::PAGE_TOTP);
+        }
+    }
     if (s_displayIdx < 0) return;
     loadAll();
     if (s_displayIdx >= (int)s_accounts.size()) {

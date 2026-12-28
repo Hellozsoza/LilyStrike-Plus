@@ -2437,6 +2437,7 @@ function displayView(){
         <button class="small" onclick="physUiSet(4)">4. DRAM / PSRAM</button>
         <button class="small" onclick="physUiSet(5)">5. Quick Clock</button>
         <button class="small" onclick="physUiSet(6)">6. Stopwatch / Timer</button>
+        <button class="small" onclick="jpost('/api/physui/refresh',{}).then(()=>toast('Screen refreshed'))">Refresh Screen</button>
         <button class="small danger" onclick="physUiSet(0)">Screen Off</button>
       </div>
     </div>

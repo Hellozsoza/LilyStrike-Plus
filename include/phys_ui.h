@@ -17,8 +17,10 @@ enum Page : uint8_t {
     PAGE_COUNT  = 7
 };
 
-void handle();                      // call from loop() (refreshes active page)
+void handle();                      // call from loop() (event-driven: only redraws when requested)
 void setPage(uint8_t page);         // 0 = OFF, 1..6 = pages
+void releaseScreen();               // stop owning screen without toggling backlight
+void requestRedraw(uint8_t page = PAGE_COUNT); // programs call this when their state changes
 uint8_t currentPage();
 bool isActive();
 void renderStandaloneTimer();       // themed stopwatch/countdown screen (no %)

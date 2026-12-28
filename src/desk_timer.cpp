@@ -15,12 +15,14 @@ static Mode     s_mode         = MODE_STOPWATCH;
 static bool     s_running      = false;
 static bool     s_alarm        = false;
 static bool     s_showScreen   = false;
+static bool     s_dirty        = false;
 static uint32_t s_targetMs     = 5UL * 60UL * 1000UL;  // default 5 min countdown
 static uint32_t s_accumMs      = 0;
 static uint32_t s_startedAtMs  = 0;
 static uint32_t s_lastAlarmMs  = 0;
 static uint8_t  s_alarmStep    = 0;
 static uint32_t s_lastDrawMs   = 0;
+static String   s_lastRendered;
 
 static const RGB kAlarmPalette[] = {
     {0xFF, 0x18, 0x18}, // Red
@@ -79,6 +81,7 @@ String formattedTime() {
 void stopAlarm() {
     if (!s_alarm) return;
     s_alarm = false;
+    s_dirty = true;
     hw::ledOff();
     logLine("timer: alarm dismissed");
 }
@@ -90,6 +93,7 @@ void startStopwatch() {
     s_startedAtMs = millis();
     s_running     = true;
     s_showScreen  = true;
+    s_dirty       = true;
     s_lastDrawMs  = 0;
     logLine("timer: stopwatch started");
 }
@@ -104,6 +108,7 @@ void startCountdown(uint32_t durationSec) {
     s_startedAtMs = millis();
     s_running     = true;
     s_showScreen  = true;
+    s_dirty       = true;
     s_lastDrawMs  = 0;
     logLine("timer: countdown started (" + String(durationSec) + "s)");
 }
@@ -123,6 +128,7 @@ void togglePause() {
         s_startedAtMs = millis();
         s_running     = true;
     }
+    s_dirty      = true;
     s_lastDrawMs = 0;
 }
 
@@ -130,11 +136,13 @@ void reset() {
     stopAlarm();
     s_running    = false;
     s_accumMs    = 0;
+    s_dirty      = true;
     s_lastDrawMs = 0;
 }
 
 void setShowOnScreen(bool on) {
     s_showScreen = on;
+    s_dirty      = on;
     s_lastDrawMs = 0;
 }
 
@@ -150,6 +158,7 @@ void handle() {
             s_alarmStep   = 0;
             s_lastAlarmMs = 0;
             s_showScreen  = true;
+            s_dirty       = true;
             s_lastDrawMs  = 0;
             logLine("timer: TIME'S UP! Flashing APA102 LED alarm");
         }
@@ -169,10 +178,19 @@ void handle() {
         }
     }
 
-    // Standalone screen rendering when started from Web UI (when phys_ui is not owning it)
-    if (s_showScreen && (s_lastDrawMs == 0 || (now - s_lastDrawMs) >= 200)) {
-        s_lastDrawMs = now;
-        physui::renderStandaloneTimer();
+    // Event-driven screen update: push a redraw ONLY when state changed (s_dirty)
+    // or when actively running/alarming and the displayed time string actually changed.
+    bool onPhysTimer = (physui::currentPage() == physui::PAGE_TIMER);
+    if (s_showScreen || onPhysTimer) {
+        String curDisp = s_alarm ? String("ALARM") : formattedTime();
+        bool timeChanged = (s_running && curDisp != s_lastRendered && (now - s_lastDrawMs) >= 150);
+        if (s_dirty || timeChanged) {
+            s_dirty        = false;
+            s_lastDrawMs   = now;
+            s_lastRendered = curDisp;
+            if (onPhysTimer) physui::requestRedraw(physui::PAGE_TIMER);
+            else if (s_showScreen) physui::renderStandaloneTimer();
+        }
     }
 }
 
