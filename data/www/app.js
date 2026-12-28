@@ -2314,9 +2314,80 @@ function displayView(){
       <div id="mediaNow" class="muted" style="font-size:12px;margin-bottom:6px"></div>
       <div id="mediaList" class="media-list"></div>
     </div>
+
+    <div class="setcard"><h3>${icon("bolt")} Multi-Page Physical UI (BOOT Button)</h3>
+      <p class="desc">Cycle the 160×80 ST7735 screen with the BOOT button: <b>Short press</b> = next page, <b>Double press</b> = page action (next TOTP / toggle BLE scan / start-pause timer), <b>Long press</b> = USB-type TOTP / reset timer / screen off.</p>
+      <div id="physUiStat" class="muted" style="font-size:12px;margin-bottom:8px"></div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <button class="small" onclick="physUiSet(1)">1. IP / Status</button>
+        <button class="small" onclick="physUiSet(2)">2. TOTP 2FA</button>
+        <button class="small" onclick="physUiSet(3)">3. BLE Scanner</button>
+        <button class="small" onclick="physUiSet(4)">4. DRAM / PSRAM</button>
+        <button class="small" onclick="physUiSet(5)">5. Quick Clock</button>
+        <button class="small" onclick="physUiSet(6)">6. Stopwatch / Timer</button>
+        <button class="small danger" onclick="physUiSet(0)">Screen Off</button>
+      </div>
+    </div>
+
+    <div class="setcard"><h3>${icon("gauge")} Desk Stopwatch &amp; Countdown Timer</h3>
+      <p class="desc">Shows live time on the dongle's screen. When a countdown reaches zero, the APA102 RGB LED flashes and cycles rainbow colors until stopped.</p>
+      <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px">
+        <span id="dtReadout" style="font-family:monospace;font-size:26px;font-weight:700;color:var(--accent)">00:00.0</span>
+        <span id="dtState" class="badge sb">Idle</span>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px">
+        <button class="small primary" onclick="dtStopwatch()">Start Stopwatch</button>
+        <button class="small" onclick="dtToggle()">Pause / Resume</button>
+        <button class="small" onclick="dtReset()">Reset</button>
+        <button class="small danger" id="dtStopAlarmBtn" style="display:none" onclick="dtStopAlarm()">Stop LED Alarm</button>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+        <span class="muted" style="font-size:12px">Countdown:</span>
+        <button class="small" onclick="dtCountdown(60)">1 min</button>
+        <button class="small" onclick="dtCountdown(300)">5 min</button>
+        <button class="small" onclick="dtCountdown(600)">10 min</button>
+        <button class="small" onclick="dtCountdown(1500)">25 min</button>
+        <input id="dtCustomSec" type="number" min="1" max="86400" value="180" style="width:82px" title="Custom seconds">
+        <button class="small primary" onclick="dtCountdown(+$('#dtCustomSec').value||60)">Start (s)</button>
+      </div>
+    </div>
   </div>`;
   mediaRefresh();
+  physUiRefresh();
+  dtRefresh();
+  dispTimer=setInterval(()=>{ dtRefresh(); physUiRefresh(); }, 1000);
 }
+let dispTimer=null;
+async function physUiRefresh(){
+  const st=$("#physUiStat"); if(!st) return;
+  try{
+    const r=await api("/api/physui");
+    st.textContent = r.page ? `Active physical page: ${r.page}/6 (${r.pageName})` : "Physical UI: OFF (press BOOT button or pick a page below)";
+  }catch(e){}
+}
+async function physUiSet(page){
+  await jpost("/api/physui",{page});
+  physUiRefresh();
+}
+async function dtRefresh(){
+  const rd=$("#dtReadout"), st=$("#dtState"), ab=$("#dtStopAlarmBtn");
+  if(!rd) return;
+  try{
+    const r=await api("/api/timer/status");
+    rd.textContent=r.formatted||"00:00.0";
+    if(st){
+      if(r.alarm){ st.className="badge err"; st.textContent="TIME'S UP! (LED Alarm)"; }
+      else if(r.running){ st.className="badge run"; st.textContent=(r.mode==="countdown"?"Countdown":"Stopwatch")+" Running"; }
+      else{ st.className="badge sb"; st.textContent=(r.mode==="countdown"?"Countdown":"Stopwatch")+" Paused"; }
+    }
+    if(ab) ab.style.display=r.alarm?"":"none";
+  }catch(e){}
+}
+async function dtStopwatch(){ await jpost("/api/timer/stopwatch",{}); toast("Stopwatch started"); dtRefresh(); }
+async function dtCountdown(seconds){ await jpost("/api/timer/countdown",{seconds}); toast(`Countdown started (${seconds}s)`); dtRefresh(); }
+async function dtToggle(){ await jpost("/api/timer/toggle",{}); dtRefresh(); }
+async function dtReset(){ await jpost("/api/timer/reset",{}); dtRefresh(); }
+async function dtStopAlarm(){ await jpost("/api/timer/stop_alarm",{}); toast("LED alarm stopped"); dtRefresh(); }
 function scrUpdateRotUI(rot, w, h){
   document.querySelectorAll("#rotBtns .rot-btn").forEach(b=>b.classList.toggle("active", +b.dataset.r===rot));
   const info=$("#scrInfo"); if(info) info.textContent=`Active orientation: rotation ${rot} (${w}×${h})`;
@@ -3147,7 +3218,7 @@ function buildNav(){
     + `<a href="#" id="logout" style="color:var(--err)">${icon("logout")} Logout</a>`;
 }
 function route(){
-  clearInterval(statusTimer); clearInterval(evilTimer); clearInterval(ctrlTimer); clearInterval(irTimer); clearInterval(bleTimer); clearInterval(cloudOtaTimer); clearInterval(totpTimer);
+  clearInterval(statusTimer); clearInterval(evilTimer); clearInterval(ctrlTimer); clearInterval(irTimer); clearInterval(bleTimer); clearInterval(cloudOtaTimer); clearInterval(totpTimer); clearInterval(dispTimer);
   detachPhysKb();
   const h=(location.hash||"#tools").slice(1);
   document.querySelectorAll("#nav a").forEach(a=>a.classList.toggle("active",a.dataset.h===h));

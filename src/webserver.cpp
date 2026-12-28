@@ -52,6 +52,8 @@
 #include "ble_scanner.h"
 #include "totp.h"
 #include "serial_bridge.h"
+#include "desk_timer.h"
+#include "phys_ui.h"
 #include "media.h"
 #include "ble_hid.h"
 #include "cloud_ota.h"
@@ -1907,6 +1909,56 @@ static void hSerialClear() {
     json(200, "{\"ok\":true}");
 }
 
+// ---- Built-in Desk Stopwatch / Countdown Timer -----------------------------
+static void hTimerStatus() {
+    requireAuth(); if (!isAuthed()) return;
+    json(200, desktimer::statusJson());
+}
+static void hTimerStopwatch() {
+    requireAuth(); if (!isAuthed()) return;
+    physui::setPage(physui::PAGE_OFF);
+    desktimer::startStopwatch();
+    json(200, desktimer::statusJson());
+}
+static void hTimerCountdown() {
+    requireAuth(); if (!isAuthed()) return;
+    JsonDocument doc;
+    deserializeJson(doc, server.arg("plain"));
+    uint32_t sec = doc["seconds"] | 300UL;
+    physui::setPage(physui::PAGE_OFF);
+    desktimer::startCountdown(sec);
+    json(200, desktimer::statusJson());
+}
+static void hTimerToggle() {
+    requireAuth(); if (!isAuthed()) return;
+    desktimer::togglePause();
+    json(200, desktimer::statusJson());
+}
+static void hTimerReset() {
+    requireAuth(); if (!isAuthed()) return;
+    desktimer::reset();
+    json(200, desktimer::statusJson());
+}
+static void hTimerStopAlarm() {
+    requireAuth(); if (!isAuthed()) return;
+    desktimer::stopAlarm();
+    json(200, desktimer::statusJson());
+}
+
+// ---- Multi-page Physical UI ------------------------------------------------
+static void hPhysUiGet() {
+    requireAuth(); if (!isAuthed()) return;
+    json(200, physui::statusJson());
+}
+static void hPhysUiSet() {
+    requireAuth(); if (!isAuthed()) return;
+    JsonDocument doc;
+    deserializeJson(doc, server.arg("plain"));
+    int page = doc["page"] | 0;
+    physui::setPage((uint8_t)constrain(page, 0, (int)physui::PAGE_COUNT - 1));
+    json(200, physui::statusJson());
+}
+
 // Binary upload: POST /api/filebin?path=/x  body {"b64":"<base64>"}
 // Buffered whole (small files) - deterministic, no streaming edge cases.
 static void hFileBin() {
@@ -2414,6 +2466,16 @@ void setupRoutes() {
     server.on("/api/serial/stop", HTTP_POST, hSerialStop);
     server.on("/api/serial/send", HTTP_POST, hSerialSend);
     server.on("/api/serial/clear", HTTP_POST, hSerialClear);
+    // Built-in Desk Stopwatch / Countdown Timer
+    server.on("/api/timer/status", HTTP_GET, hTimerStatus);
+    server.on("/api/timer/stopwatch", HTTP_POST, hTimerStopwatch);
+    server.on("/api/timer/countdown", HTTP_POST, hTimerCountdown);
+    server.on("/api/timer/toggle", HTTP_POST, hTimerToggle);
+    server.on("/api/timer/reset", HTTP_POST, hTimerReset);
+    server.on("/api/timer/stop_alarm", HTTP_POST, hTimerStopAlarm);
+    // Multi-page Physical UI
+    server.on("/api/physui", HTTP_GET, hPhysUiGet);
+    server.on("/api/physui", HTTP_POST, hPhysUiSet);
     server.on("/api/settings", HTTP_POST, hSettings);
     server.on("/api/settings", HTTP_GET, hSettingsGet);   // form loads saved values
     server.on("/login.html", HTTP_GET, hLoginHtml);

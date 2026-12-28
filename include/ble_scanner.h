@@ -13,5 +13,6 @@ void clearDevices();
 String statusJson();
 String readCsvLog(size_t maxBytes = 32768);
 bool clearCsvLog();
+void summary(size_t& devCount, uint32_t& trackerHits, uint32_t& totalPkts, String& topLabel, int& topRssi);
 
 } // namespace blescan

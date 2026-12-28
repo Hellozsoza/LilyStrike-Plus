@@ -18,5 +18,7 @@ bool deleteAccount(size_t idx);
 bool displayOnScreen(int idx);                   // idx < 0 stops live screen display
 bool typeCode(size_t idx, String& errOut);       // types live 6-digit code via USB HID
 void syncClock(uint32_t epoch);                  // set RTC epoch from browser (offline support)
+size_t accountCount();
+bool getLiveCode(size_t idx, String& labelOut, String& codeOut, uint16_t& remOut, uint16_t& periodOut);
 
 } // namespace totp

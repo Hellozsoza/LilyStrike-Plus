@@ -343,4 +343,25 @@ bool typeCode(size_t idx, String& errOut) {
     return true;
 }
 
+size_t accountCount() {
+    loadAll();
+    return s_accounts.size();
+}
+
+bool getLiveCode(size_t idx, String& labelOut, String& codeOut, uint16_t& remOut, uint16_t& periodOut) {
+    loadAll();
+    if (idx >= s_accounts.size()) return false;
+    const Account& a = s_accounts[idx];
+    labelOut  = a.issuer.length() ? (a.issuer + ":" + a.name) : a.name;
+    periodOut = a.period ? a.period : 30;
+    time_t now = time(nullptr);
+    if (now < 1700000000) {
+        codeOut = "SYNC CLK";
+        remOut  = 0;
+        return true;
+    }
+    codeOut = computeTotp(a, (uint64_t)now, &remOut);
+    return true;
+}
+
 } // namespace totp

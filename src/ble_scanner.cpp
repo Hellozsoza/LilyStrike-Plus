@@ -321,4 +321,23 @@ bool clearCsvLog() {
     return true;
 }
 
+void summary(size_t& devCount, uint32_t& trackerHits, uint32_t& totalPkts, String& topLabel, int& topRssi) {
+    ensureMutex();
+    devCount    = 0;
+    trackerHits = s_trackerHits;
+    totalPkts   = s_totalPkts;
+    topLabel    = "";
+    topRssi     = -120;
+    if (xSemaphoreTake(s_mtx, pdMS_TO_TICKS(100)) == pdTRUE) {
+        devCount = s_devices.size();
+        for (const auto& d : s_devices) {
+            if (d.rssi > topRssi) {
+                topRssi  = d.rssi;
+                topLabel = d.name.length() ? d.name : d.category;
+            }
+        }
+        xSemaphoreGive(s_mtx);
+    }
+}
+
 } // namespace blescan

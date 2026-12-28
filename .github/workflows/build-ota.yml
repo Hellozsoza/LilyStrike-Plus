@@ -1,0 +1,104 @@
+name: Build Firmware & Update Cloud OTA Artifacts
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'src/**'
+      - 'include/**'
+      - 'data/**'
+      - 'boards/**'
+      - 'platformio.ini'
+      - 'partitions.csv'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-ota-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ota:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'workflow_dispatch' || !contains(github.event.head_commit.message, '[skip ci]')
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio
+            .pio/libdeps
+          key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
+          restore-keys: |
+            pio-${{ runner.os }}-
+
+      - name: Install PlatformIO
+        run: pip install --upgrade platformio
+
+      - name: Regenerate Web UI build_id.txt
+        run: |
+          python3 - <<'PY'
+          import hashlib, pathlib
+          h = hashlib.sha256()
+          for p in sorted(pathlib.Path('data/www').rglob('*')):
+              if p.is_file() and p.name != 'build_id.txt':
+                  h.update(str(p).encode())
+                  h.update(p.read_bytes())
+          bid = h.hexdigest()[:16]
+          pathlib.Path('data/www/build_id.txt').write_text(bid)
+          print('webuiHash =', bid)
+          PY
+
+      - name: Build firmware.bin
+        run: pio run -e t-dongle-s3-plus
+
+      - name: Build littlefs.bin
+        run: pio run -e t-dongle-s3-plus -t buildfs
+
+      - name: Update flasher binaries and manifest.json
+        run: |
+          cp .pio/build/t-dongle-s3-plus/firmware.bin flasher/firmware.bin
+          cp .pio/build/t-dongle-s3-plus/littlefs.bin flasher/littlefs.bin
+          python3 - <<'PY'
+          import json, hashlib, pathlib, datetime
+          mpath = pathlib.Path('flasher/manifest.json')
+          m = json.loads(mpath.read_text())
+          fw_bytes = pathlib.Path('flasher/firmware.bin').read_bytes()
+          app_sha = fw_bytes[32 + 144 : 32 + 176].hex()
+          webui_hash = pathlib.Path('data/www/build_id.txt').read_text().strip()
+          m['appSha256'] = app_sha
+          m['webuiHash'] = webui_hash
+          m['builtAt'] = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+          for b in m.get('builds', []):
+              for p in b.get('parts', []):
+                  fp = pathlib.Path('flasher') / p['path']
+                  if fp.exists():
+                      p['sha256'] = hashlib.sha256(fp.read_bytes()).hexdigest()
+          mpath.write_text(json.dumps(m, indent=2) + '\n')
+          print('Updated manifest:', app_sha[:16], webui_hash)
+          PY
+
+      - name: Commit & push updated OTA artifacts
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/www/build_id.txt flasher/firmware.bin flasher/littlefs.bin flasher/manifest.json
+          if git diff --cached --quiet; then
+            echo "OTA artifacts already up to date."
+            exit 0
+          fi
+          git commit -m "ci: rebuild Cloud OTA firmware.bin, littlefs.bin, and manifest.json [skip ci]"
+          git pull --rebase origin main
+          git push origin main

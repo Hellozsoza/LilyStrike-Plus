@@ -21,6 +21,8 @@
 #include "ble_app.h"
 #include "totp.h"
 #include "serial_bridge.h"
+#include "desk_timer.h"
+#include "phys_ui.h"
 #include "cloud_ota.h"
 #include <esp_ota_ops.h>
 #include "pins.h"
@@ -208,6 +210,8 @@ void loop() {
     bleapp::handle();
     totp::handle();
     serialbridge::handle();
+    desktimer::handle();
+    physui::handle();
     // Hotspot client connect indicator: 1.5 s solid teal LED (non-blocking)
     if (s_apClientJoined) {
         s_apClientJoined = false;
@@ -228,43 +232,69 @@ void loop() {
     tunnel::loadAndMaybeStart();
     scheduler::handle();
 
-    // ---- BOOT button -------------------------------------------------------
+    // ---- BOOT button (Short / Double / Long Press) -------------------------
     // - Hold >1.5 s while interface is temp-disabled: re-enable UI.
-    // - Short press (50..1200 ms): does nothing by default; if cfg.bootBtnScript
-    //   is configured, launches that script UNLESS a script is actively waiting
-    //   for WAIT_BUTTON (or already running).
-    static uint32_t btnDownAt = 0;
+    // - Long press (>=700 ms): Physical UI action (type TOTP / reset timer / screen off).
+    // - Double press (within 320 ms): Physical UI action (open UI / next TOTP / toggle scan / start-pause timer).
+    // - Short press: runs cfg.bootBtnScript if configured while UI is OFF, else cycles physical UI pages.
+    static uint32_t btnDownAt    = 0;
+    static bool     btnLongFired = false;
+    static uint32_t pendingTapAt = 0;
     if (hw::buttonWaiting() || hw::buttonConsumedRecently()) {
         btnDownAt = 0;
+        btnLongFired = false;
+        pendingTapAt = 0;
     } else if (digitalRead(PIN_BTN_BOOT) == LOW) {
-        if (!btnDownAt) btnDownAt = millis();
-        else if (millis() - btnDownAt > 1500 && cfg.ifaceTempOff) {
-            cfg.ifaceTempOff = false;              // re-enable just this boot
-            configSaveInterfaceFlags();
-            logLine("btn: interface re-enabled");
-            btnDownAt = 0xFFFFFFFF - 2000;         // don't retrigger
-        }
-    } else if (btnDownAt && btnDownAt != 0xFFFFFFFF - 2000) {
-        uint32_t held = millis() - btnDownAt;
-        btnDownAt = 0;
-        if (held >= 50 && held <= 1200 && cfg.bootBtnScript[0] != '\0' && !ducky::isRunning()) {
-            String sname = String(cfg.bootBtnScript);
-            String stext;
-            if (hw::sdMount() && decryptFromFile(("/scripts/" + sname).c_str(), stext) && stext.length()) {
-                logLine("btn: running script " + sname);
-                auto* p = new std::pair<String,String>(stext, sname);
-                xTaskCreatePinnedToCore([](void* pv){
-                    auto* pr = (std::pair<String,String>*)pv;
-                    ducky::run(pr->first, pr->second);
-                    delete pr;
-                    vTaskDelete(nullptr);
-                }, "btn_ducky", 8192, p, 1, nullptr, 0);
-            } else {
-                logLine("btn: script not found or unreadable: " + sname);
+        if (!btnDownAt) {
+            btnDownAt = millis();
+            btnLongFired = false;
+        } else {
+            uint32_t held = millis() - btnDownAt;
+            if (held > 1500 && cfg.ifaceTempOff) {
+                cfg.ifaceTempOff = false;
+                configSaveInterfaceFlags();
+                logLine("btn: interface re-enabled");
+                btnLongFired = true;
+                pendingTapAt = 0;
+            } else if (held >= 700 && !btnLongFired && !cfg.ifaceTempOff) {
+                btnLongFired = true;
+                pendingTapAt = 0;
+                physui::onLongPress();
             }
         }
-    } else if (digitalRead(PIN_BTN_BOOT) == HIGH) {
-        btnDownAt = 0;
+    } else {
+        if (btnDownAt) {
+            uint32_t held = millis() - btnDownAt;
+            btnDownAt = 0;
+            if (!btnLongFired && held >= 40 && held < 700) {
+                if (pendingTapAt && (millis() - pendingTapAt) <= 320) {
+                    pendingTapAt = 0;
+                    physui::onDoublePress();
+                } else {
+                    pendingTapAt = millis();
+                }
+            }
+            btnLongFired = false;
+        }
+        if (pendingTapAt && (millis() - pendingTapAt) > 320) {
+            pendingTapAt = 0;
+            if (!physui::onShortPress() && cfg.bootBtnScript[0] != '\0' && !ducky::isRunning()) {
+                String sname = String(cfg.bootBtnScript);
+                String stext;
+                if (hw::sdMount() && decryptFromFile(("/scripts/" + sname).c_str(), stext) && stext.length()) {
+                    logLine("btn: running script " + sname);
+                    auto* p = new std::pair<String,String>(stext, sname);
+                    xTaskCreatePinnedToCore([](void* pv){
+                        auto* pr = (std::pair<String,String>*)pv;
+                        ducky::run(pr->first, pr->second);
+                        delete pr;
+                        vTaskDelete(nullptr);
+                    }, "btn_ducky", 8192, p, 1, nullptr, 0);
+                } else {
+                    logLine("btn: script not found or unreadable: " + sname);
+                }
+            }
+        }
     }
 
     // ---- USB host detection / autostart chain -------------------------------
