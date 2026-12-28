@@ -1123,6 +1123,7 @@ static void hWifiScan() {
 // ---- WiFi LAN (Station) connection + Hotspot control ------------------------
 static volatile bool s_staGotIp = false;
 static uint32_t s_lastStaRetry  = 0;
+static uint32_t s_staLostSince  = 0;
 static bool     s_hotspotOn     = true;
 static bool     s_hotspotForced = false;
 
@@ -2342,6 +2343,7 @@ void handle() {
             }
         }
         // Automatically disable hotspot once connected to LAN AP unless manually forced on
+        s_staLostSince = 0;
         if (s_hotspotOn && !s_hotspotForced) {
             WiFi.softAPdisconnect(true);
             WiFi.mode(WIFI_STA);
@@ -2363,6 +2365,26 @@ void handle() {
     // (covers router power-cycles, out-of-range recovery, and post-scan drops)
     if (cfg.staEnabled && strlen(cfg.staSSID) > 0 && WiFi.status() != WL_CONNECTED &&
         !evilap::running() && !evilap::karmaProbing() && !wifiattack::busy()) {
+        // Fallback watchdog: if hotspot is off and LAN stays offline for >=30s,
+        // automatically bring the fallback hotspot back up so the dongle is never unreachable.
+        if (!s_hotspotOn) {
+            if (s_staLostSince == 0) {
+                s_staLostSince = millis();
+            } else if (millis() - s_staLostSince >= 30000) {
+                s_staLostSince  = 0;
+                s_hotspotForced = false; // auto-disable again once LAN reconnects
+                s_hotspotOn     = true;
+                WiFi.mode(WIFI_AP_STA);
+                WiFi.softAP(cfg.wifiSSID, strlen(cfg.wifiPass) >= 8 ? cfg.wifiPass : "dongle1234",
+                            6, cfg.wifiHidden ? 1 : 0);
+                MDNS.enableWorkstation(ESP_IF_WIFI_AP);
+                logLine("wifi: LAN offline >30s - fallback hotspot re-enabled");
+                physui::requestRedraw(physui::PAGE_STATUS);
+                wsPushStatus();
+            }
+        } else {
+            s_staLostSince = 0;
+        }
         if (millis() - s_lastStaRetry >= 15000) {
             s_lastStaRetry = millis();
             WiFi.mode(s_hotspotOn ? WIFI_AP_STA : WIFI_STA);
@@ -2372,6 +2394,8 @@ void handle() {
             else                     WiFi.begin(cfg.staSSID);
             logLine(String("wifi: retrying saved LAN \"") + cfg.staSSID + "\"");
         }
+    } else if (WiFi.status() == WL_CONNECTED) {
+        s_staLostSince = 0;
     }
     if (s_wsPushOnConnect) {
         s_wsPushOnConnect = false;
