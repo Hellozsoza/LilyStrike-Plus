@@ -25,6 +25,7 @@
 #include "phys_ui.h"
 #include "theme.h"
 #include "cloud_ota.h"
+#include <esp_heap_caps.h>
 #include <esp_ota_ops.h>
 #include "pins.h"
 #include "ducky.h"
@@ -107,6 +108,11 @@ static void applyMacSpoof() {
 
 void setup() {
     Serial.begin(115200);
+    // Let general heap allocations overflow freely into 8 MB PSRAM (like swap)
+    // while keeping small hot buffers, DMA, and FreeRTOS task stacks in internal DRAM.
+    if (psramFound()) {
+        heap_caps_malloc_extmem_enable(1024);
+    }
 
     // ---- Safe mode: detect crash loops -----------------------------------
     // Counter increments at boot, cleared once the web UI is up. 3+ means

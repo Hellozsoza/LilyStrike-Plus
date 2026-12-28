@@ -446,13 +446,8 @@ static void ensureServerReady() {
     adv->enableScanResponse(true);
 
     if (!s_rpcTask) {
-        // Place ble_rpc stack in PSRAM to keep internal DRAM free
-        BaseType_t ok = xTaskCreatePinnedToCoreWithCaps(
-            rpcWorkerTask, "ble_rpc", 8192, nullptr, 1, &s_rpcTask, 0,
-            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (ok != pdPASS) {
-            xTaskCreatePinnedToCore(rpcWorkerTask, "ble_rpc", 8192, nullptr, 1, &s_rpcTask, 0);
-        }
+        // Task stack stays in internal DRAM because BLE RPC dispatches NVS/LittleFS routes
+        xTaskCreatePinnedToCore(rpcWorkerTask, "ble_rpc", 8192, nullptr, 1, &s_rpcTask, 0);
     }
     s_awake = true;
 }

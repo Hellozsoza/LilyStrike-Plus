@@ -1059,11 +1059,11 @@ bool startCheckAsync() {
     unlock();
     physui::requestRedraw(physui::PAGE_OTA);
 
-    BaseType_t ok = xTaskCreatePinnedToCoreWithCaps(
-        checkTask, "ota_chk", 8192, nullptr, 1, nullptr, 0,
-        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    // Task stack MUST stay in internal DRAM because checkTask accesses NVS/LittleFS
+    // (SPI flash ops disable PSRAM cache); TLS/HTTP heap buffers overflow to PSRAM.
+    BaseType_t ok = xTaskCreatePinnedToCore(checkTask, "ota_chk", 8192, nullptr, 1, nullptr, 0);
     if (ok != pdPASS) {
-        ok = xTaskCreatePinnedToCore(checkTask, "ota_chk", 8192, nullptr, 1, nullptr, 0);
+        ok = xTaskCreatePinnedToCore(checkTask, "ota_chk", 6144, nullptr, 1, nullptr, 0);
     }
     if (ok != pdPASS) {
         lock();
