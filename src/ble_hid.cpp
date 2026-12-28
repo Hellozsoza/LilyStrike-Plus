@@ -356,7 +356,7 @@ static void upsertSavedDevice(const String& addr, uint8_t addrType, const String
 
 // ---- NimBLE Init & Callbacks ------------------------------------------------
 void ensureInitialized() {
-    if (s_bleReady) return;
+    if (s_bleReady && NimBLEDevice::isInitialized()) return;
     if (!NimBLEDevice::isInitialized()) {
         NimBLEDevice::init("LilyStrike-Plus");
         NimBLEDevice::setMTU(517);
@@ -371,6 +371,10 @@ void ensureInitialized() {
 
 static void ensureBleInit() {
     ensureInitialized();
+}
+
+void markDeinitialized() {
+    s_bleReady = false;
 }
 
 class HidClientCallbacks : public NimBLEClientCallbacks {
@@ -656,10 +660,7 @@ static void connectTask(void* pv) {
 void init() {
     if (!s_mtx) s_mtx = xSemaphoreCreateMutex();
     loadDevicesFromStorage();
-    if (!s_saved.empty() && s_autoReconnect) {
-        ensureBleInit();
-        logLine("ble: " + String(s_saved.size()) + " saved BLE HID device(s) ready for auto-reconnect");
-    }
+    // Keep BLE asleep at boot until a BLE feature or Pairing Mode is triggered.
 }
 
 void handle() {

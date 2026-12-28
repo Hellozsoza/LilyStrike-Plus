@@ -4,14 +4,17 @@
 #include "ble_app.h"
 #include "ble_hid.h"
 #include "ble_remote.h"
+#include "ble_scanner.h"
 #include "config.h"
 #include "ducky.h"
 #include "hw.h"
+#include "phys_ui.h"
 #include "version.h"
 #include "webserver.h"
 #include "websrv_shim.h"
 #include <NimBLEDevice.h>
 #include <ArduinoJson.h>
+#include <esp_heap_caps.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include <freertos/semphr.h>
@@ -53,9 +56,13 @@ static QueueHandle_t         s_rxQueue   = nullptr;
 static QueueHandle_t         s_evtQueue  = nullptr;
 static QueueHandle_t         s_hidQueue  = nullptr;
 
+static volatile bool         s_awake     = false;
+static volatile bool         s_pairing   = false;
+static volatile bool         s_sleepReq  = false;
 static volatile bool         s_connected = false;
 static volatile bool         s_txSub     = false;
 static volatile bool         s_evtSub    = false;
+static TaskHandle_t          s_rpcTask   = nullptr;
 static volatile uint16_t     s_connHandle = BLE_HS_CONN_HANDLE_NONE;
 static volatile uint16_t     s_connMtu    = 23;
 static String                s_bleSessionCookie; // "sid=..." bound to active BLE phone connection
@@ -257,6 +264,8 @@ static uint32_t      s_connBlinkAt      = 0;
 class AppServerCallbacks : public NimBLEServerCallbacks {
     void onConnect(NimBLEServer* pServer, NimBLEConnInfo& connInfo) override {
         s_connected  = true;
+        s_pairing    = false; // stop discoverable pairing once connected
+        s_sleepReq   = false;
         s_connHandle = connInfo.getConnHandle();
         s_connMtu    = pServer->getPeerMTU(s_connHandle);
         if (s_connMtu < 23) s_connMtu = 23;
@@ -264,6 +273,8 @@ class AppServerCallbacks : public NimBLEServerCallbacks {
         s_rxBuf      = "";
         s_connBlinkTrigger = true;
         updateInfoChar();
+        physui::requestRedraw(physui::PAGE_STATUS);
+        physui::requestRedraw(physui::PAGE_BLE);
         logLine("bleapp: phone connected (" + String(connInfo.getAddress().toString().c_str()) +
                 ", MTU " + String(s_connMtu) + ")");
     }
@@ -280,8 +291,14 @@ class AppServerCallbacks : public NimBLEServerCallbacks {
         unlockState();
         releaseAllHid();
         logLine("bleapp: phone disconnected (reason " + String(reason) + ")");
-        // Resume advertising so phone can reconnect anytime
-        NimBLEDevice::startAdvertising();
+        if (s_pairing) {
+            NimBLEDevice::startAdvertising();
+        } else {
+            // Return BLE to sleep once idle (handled safely on main loop)
+            s_sleepReq = true;
+        }
+        physui::requestRedraw(physui::PAGE_STATUS);
+        physui::requestRedraw(physui::PAGE_BLE);
     }
 
     void onMTUChange(uint16_t MTU, NimBLEConnInfo& connInfo) override {
@@ -367,8 +384,8 @@ static RpcRxCallbacks     s_rxCb;
 static NotifySubCallbacks s_subCb;
 static FastHidCallbacks   s_hidCb;
 
-void init() {
-    if (s_server) return;
+static void ensureServerReady() {
+    if (s_awake && s_server && NimBLEDevice::isInitialized()) return;
     if (!s_stateMtx) s_stateMtx = xSemaphoreCreateMutex();
     if (!s_rxQueue)  s_rxQueue  = xQueueCreate(8, sizeof(RxMessage*));
     if (!s_evtQueue) s_evtQueue = xQueueCreate(16, sizeof(String*));
@@ -377,8 +394,12 @@ void init() {
     blehid::ensureInitialized();
 
     s_server = NimBLEDevice::createServer();
+    if (!s_server) {
+        logLine("bleapp: failed to create NimBLEServer");
+        return;
+    }
     s_server->setCallbacks(&s_srvCb);
-    s_server->advertiseOnDisconnect(true);
+    s_server->advertiseOnDisconnect(false);
 
     NimBLEService* svc = s_server->createService(UUID_SERVICE);
 
@@ -423,11 +444,67 @@ void init() {
     scanResp.addServiceUUID(UUID_SERVICE);
     adv->setScanResponseData(scanResp);
     adv->enableScanResponse(true);
-    adv->start();
 
-    xTaskCreatePinnedToCore(rpcWorkerTask, "ble_rpc", 8192, nullptr, 1, nullptr, 0);
-    logLine("bleapp: GATT Companion Server advertising as LilyStrike-Plus");
+    if (!s_rpcTask) {
+        // Place ble_rpc stack in PSRAM to keep internal DRAM free
+        BaseType_t ok = xTaskCreatePinnedToCoreWithCaps(
+            rpcWorkerTask, "ble_rpc", 8192, nullptr, 1, &s_rpcTask, 0,
+            MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (ok != pdPASS) {
+            xTaskCreatePinnedToCore(rpcWorkerTask, "ble_rpc", 8192, nullptr, 1, &s_rpcTask, 0);
+        }
+    }
+    s_awake = true;
 }
+
+static void sleepIfIdle() {
+    if (!s_awake || s_connected || s_pairing) return;
+    if (blescan::isRunning() || blehid::isScanning() || blehid::isConnecting() || blehid::connectedCount() > 0) {
+        if (NimBLEDevice::isInitialized()) NimBLEDevice::stopAdvertising();
+        return;
+    }
+    if (NimBLEDevice::isInitialized()) {
+        NimBLEDevice::stopAdvertising();
+        NimBLEDevice::deinit(true);
+    }
+    blehid::markDeinitialized();
+    s_server = nullptr;
+    s_chRx = s_chTx = s_chEvt = s_chHid = s_chInfo = nullptr;
+    s_awake = false;
+    logLine("bleapp: BLE asleep (internal DRAM reclaimed)");
+}
+
+void init() {
+    // Keep BLE asleep at boot until Pairing Mode or a BLE feature is explicitly started.
+    s_awake   = false;
+    s_pairing = false;
+    logLine("bleapp: BLE sleeping at boot (enable Pairing Mode in Web UI or on device)");
+}
+
+void setPairingMode(bool on) {
+    s_pairing  = on;
+    s_sleepReq = false;
+    if (on) {
+        ensureServerReady();
+        if (s_awake && !s_connected) {
+            NimBLEDevice::startAdvertising();
+            logLine("bleapp: Pairing Mode ON (advertising as LilyStrike-Plus)");
+        }
+    } else {
+        if (NimBLEDevice::isInitialized()) {
+            NimBLEDevice::stopAdvertising();
+        }
+        logLine("bleapp: Pairing Mode OFF");
+        if (!s_connected) {
+            sleepIfIdle();
+        }
+    }
+    physui::requestRedraw(physui::PAGE_STATUS);
+    physui::requestRedraw(physui::PAGE_BLE);
+}
+
+bool isPairingMode() { return s_pairing; }
+bool isAwake()       { return s_awake || NimBLEDevice::isInitialized(); }
 
 static void tickConnectBlink() {
     static const RGB BLINK_PINK  = {0xFF, 0x20, 0x90};
@@ -464,6 +541,10 @@ static void tickConnectBlink() {
 
 void handle() {
     tickConnectBlink();
+    if (s_sleepReq) {
+        s_sleepReq = false;
+        sleepIfIdle();
+    }
     if (!s_hidQueue) return;
     HidPacket pkt;
     int processed = 0;

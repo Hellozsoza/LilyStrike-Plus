@@ -12,9 +12,14 @@
 
 namespace bleapp {
 
-// Start the BLE GATT server, register characteristics, and begin advertising
-// "LilyStrike-Plus" with the Companion Service UUID.
+// Prepare BLE companion state (BLE stays asleep until Pairing Mode is enabled).
 void init();
+
+// Enable or disable BLE Pairing Mode (wakes NimBLE & advertises when true;
+// stops advertising and puts BLE back to sleep when idle & false).
+void setPairingMode(bool on);
+bool isPairingMode();
+bool isAwake();
 
 // Non-blocking periodic housekeeping (call from loop()).
 void handle();

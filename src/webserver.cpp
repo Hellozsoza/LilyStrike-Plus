@@ -261,7 +261,10 @@ String buildStatusJson() {
          ",\"sdFree\":" + String(hw::sdFreeBytes()) +
          ",\"usbHost\":" + String(g_state.usbHostPresent ? "true" : "false") +
          ",\"bleAppConnected\":" + String(bleapp::isConnected() ? "true" : "false") +
-         ",\"wifiClients\":" + String(WiFi.softAPgetStationNum()) +
+         ",\"blePairing\":" + String(bleapp::isPairingMode() ? "true" : "false") +
+         ",\"bleAwake\":" + String(bleapp::isAwake() ? "true" : "false") +
+         ",\"apOn\":" + String(isHotspotActive() ? "true" : "false") +
+         ",\"wifiClients\":" + String(isHotspotActive() ? WiFi.softAPgetStationNum() : 0) +
          ",\"ip\":\"" + web::localIP() + "\"" +
          ",\"netConnected\":" + String(WiFi.status()==WL_CONNECTED ? "true":"false") +
          ",\"netSsid\":\"" + String(WiFi.SSID()) + "\"" +
@@ -1117,9 +1120,73 @@ static void hWifiScan() {
     json(200, out + "]");
 }
 
-// ---- WiFi LAN (Station) connection (AP+STA simultaneous) --------------------
+// ---- WiFi LAN (Station) connection + Hotspot control ------------------------
 static volatile bool s_staGotIp = false;
-static uint32_t s_lastStaRetry = 0;
+static uint32_t s_lastStaRetry  = 0;
+static bool     s_hotspotOn     = true;
+static bool     s_hotspotForced = false;
+
+bool isHotspotActive() { return s_hotspotOn; }
+
+void setHotspotEnabled(bool on) {
+    if (on) {
+        s_hotspotForced = true;
+        s_hotspotOn     = true;
+        bool wantSta = (cfg.staEnabled && strlen(cfg.staSSID) > 0) || (WiFi.status() == WL_CONNECTED);
+        WiFi.mode(wantSta ? WIFI_AP_STA : WIFI_AP);
+        WiFi.softAP(cfg.wifiSSID, strlen(cfg.wifiPass) >= 8 ? cfg.wifiPass : "dongle1234",
+                    6, cfg.wifiHidden ? 1 : 0);
+        MDNS.enableWorkstation(ESP_IF_WIFI_AP);
+        logLine(String("wifi: hotspot ON (\"") + cfg.wifiSSID + "\" @ " + WiFi.softAPIP().toString() + ")");
+    } else {
+        s_hotspotForced = false;
+        s_hotspotOn     = false;
+        WiFi.softAPdisconnect(true);
+        WiFi.mode(WIFI_STA);
+        logLine("wifi: hotspot OFF (STA-only mode)");
+    }
+    physui::requestRedraw(physui::PAGE_STATUS);
+    wsPushStatus();
+}
+
+static void hWifiHotspotGet() {
+    requireAuth(); if (!isAuthed()) return;
+    bool conn = (WiFi.status() == WL_CONNECTED);
+    String j = "{\"hotspot\":" + String(s_hotspotOn ? "true" : "false") +
+               ",\"staConnected\":" + String(conn ? "true" : "false") +
+               ",\"staIp\":\"" + (conn ? WiFi.localIP().toString() : String("")) + "\"" +
+               ",\"apIp\":\"" + (s_hotspotOn ? WiFi.softAPIP().toString() : String("")) + "\"}";
+    json(200, j);
+}
+
+static void hWifiHotspotSet() {
+    requireAuth(); if (!isAuthed()) return;
+    String body = server.arg("plain");
+    bool on = (body.indexOf("\"enabled\":true") >= 0) || (body.indexOf("\"on\":true") >= 0);
+    // Safety: refuse turning off hotspot if LAN STA is not connected and not forced
+    if (!on && WiFi.status() != WL_CONNECTED && body.indexOf("\"force\":true") < 0) {
+        return jsonErr(400, "Connect to a LAN WiFi network before disabling the hotspot");
+    }
+    setHotspotEnabled(on);
+    hWifiHotspotGet();
+}
+
+static void hBlePairingGet() {
+    requireAuth(); if (!isAuthed()) return;
+    String j = "{\"awake\":" + String(bleapp::isAwake() ? "true" : "false") +
+               ",\"pairing\":" + String(bleapp::isPairingMode() ? "true" : "false") +
+               ",\"connected\":" + String(bleapp::isConnected() ? "true" : "false") + "}";
+    json(200, j);
+}
+
+static void hBlePairingSet() {
+    requireAuth(); if (!isAuthed()) return;
+    String body = server.arg("plain");
+    bool on = (body.indexOf("\"enabled\":true") >= 0) || (body.indexOf("\"on\":true") >= 0);
+    bleapp::setPairingMode(on);
+    wsPushStatus();
+    hBlePairingGet();
+}
 
 static void hWifiStatus() {
     requireAuth(); if (!isAuthed()) return;
@@ -1131,7 +1198,8 @@ static void hWifiStatus() {
     j += ",\"ssid\":\"" + jesc(conn ? WiFi.SSID() : String("")) + "\"";
     j += ",\"ip\":\"" + (conn ? WiFi.localIP().toString() : String("")) + "\"";
     j += ",\"rssi\":" + String(conn ? WiFi.RSSI() : 0);
-    j += ",\"apIp\":\"" + WiFi.softAPIP().toString() + "\"";
+    j += ",\"apOn\":" + String(s_hotspotOn ? "true" : "false");
+    j += ",\"apIp\":\"" + (s_hotspotOn ? WiFi.softAPIP().toString() : String("")) + "\"";
     j += ",\"hostname\":\"" + jesc(cfg.hostname) + "\"";
     j += "}";
     json(200, j);
@@ -1183,9 +1251,9 @@ static void hWifiDisconnect() {
     configSaveWiFi();
     WiFi.setAutoReconnect(false);
     WiFi.disconnect(false);
-    WiFi.mode(WIFI_AP);
-    logLine(forget ? "wifi: disconnected and forgot LAN network (AP only)"
-                   : "wifi: disconnected from LAN (AP only)");
+    setHotspotEnabled(true);
+    logLine(forget ? "wifi: disconnected and forgot LAN network (AP re-enabled)"
+                   : "wifi: disconnected from LAN (AP re-enabled)");
     wsPushStatus();
     json(200, "{\"ok\":true}");
 }
@@ -2253,7 +2321,7 @@ void handle() {
         delay(500);
         ESP.restart();
     }
-    if (s_staGotIp) {           // LAN WiFi connected (AP+STA)
+    if (s_staGotIp) {           // LAN WiFi connected
         s_staGotIp = false;
         String connSsid = WiFi.SSID();
         String ipStr    = WiFi.localIP().toString();
@@ -2273,6 +2341,13 @@ void handle() {
                 p.end();
             }
         }
+        // Automatically disable hotspot once connected to LAN AP unless manually forced on
+        if (s_hotspotOn && !s_hotspotForced) {
+            WiFi.softAPdisconnect(true);
+            WiFi.mode(WIFI_STA);
+            s_hotspotOn = false;
+            logLine("wifi: LAN connected - hotspot disabled (re-enable in Web UI or double-press BOOT on Status page)");
+        }
         // AP-connected indicator: 1.5 s solid orange LED + refresh/open IP / Status UI page
         const RGB staOrange = {0xFF, 0x48, 0x00};
         hw::ledNotify(staOrange, 1500);
@@ -2290,7 +2365,7 @@ void handle() {
         !evilap::running() && !evilap::karmaProbing() && !wifiattack::busy()) {
         if (millis() - s_lastStaRetry >= 15000) {
             s_lastStaRetry = millis();
-            WiFi.mode(WIFI_AP_STA);
+            WiFi.mode(s_hotspotOn ? WIFI_AP_STA : WIFI_STA);
             WiFi.setSleep(WIFI_PS_NONE);
             WiFi.setAutoReconnect(true);
             if (strlen(cfg.staPass)) WiFi.begin(cfg.staSSID, cfg.staPass);
@@ -2324,7 +2399,10 @@ void handle() {
 void suspend() { if (s_running) server.stop(); }
 void resume()  { if (s_running) server.begin(); }
 
-String localIP() { return WiFi.softAPIP().toString(); }
+String localIP() {
+    if (!s_hotspotOn && WiFi.status() == WL_CONNECTED) return WiFi.localIP().toString();
+    return WiFi.softAPIP().toString();
+}
 
 // MCP glue: mcp.cpp needs the shim object to register its route.
 WebSrvShim* webServerPtr() { return &server; }
@@ -2418,6 +2496,8 @@ void setupRoutes() {
     server.on("/api/wifi/status", HTTP_GET, hWifiStatus);
     server.on("/api/wifi/connect", HTTP_POST, hWifiConnect);
     server.on("/api/wifi/disconnect", HTTP_POST, hWifiDisconnect);
+    server.on("/api/wifi/hotspot", HTTP_GET, hWifiHotspotGet);
+    server.on("/api/wifi/hotspot", HTTP_POST, hWifiHotspotSet);
     server.on("/api/sys", HTTP_GET, hSysGet);
     server.on("/api/sys", HTTP_POST, hSysSet);
     server.on("/api/eula", HTTP_GET, hEulaGet);
@@ -2440,6 +2520,8 @@ void setupRoutes() {
     server.on("/api/media/stop", HTTP_POST, hMediaStop);
     server.on("/api/media/upload_chunk", HTTP_POST, hMediaUploadChunk);
     server.on("/api/ble/status", HTTP_GET, hBleStatus);
+    server.on("/api/ble/pairing", HTTP_GET, hBlePairingGet);
+    server.on("/api/ble/pairing", HTTP_POST, hBlePairingSet);
     server.on("/api/ble/scan", HTTP_POST, hBleScan);
     server.on("/api/ble/connect", HTTP_POST, hBleConnect);
     server.on("/api/ble/disconnect", HTTP_POST, hBleDisconnect);

@@ -1594,9 +1594,13 @@ function settingsView(){
       <input id="hostname" placeholder="lilystrike"></label>
     <label><input type="checkbox" id="wifiHidden" style="width:auto"> Hidden SSID — won't broadcast; join manually</label>
   </div>
-  <div class="setcard"><h3>${icon("wifi")} WiFi Network (LAN)</h3>
-    <p class="desc">Join a WiFi network so the Web UI is hosted on your LAN. Runs in simultaneous AP+STA mode so the hotspot stays active as a fallback if the LAN is unavailable.</p>
-    <div id="lanStatus" class="muted" style="font-size:12.5px;margin-bottom:10px">Checking LAN status...</div>
+  <div class="setcard"><h3>${icon("wifi")} WiFi Network (LAN) &amp; Hotspot</h3>
+    <p class="desc">Join a WiFi network so the Web UI is hosted on your LAN. Once connected to an AP, the hotspot automatically turns off to save DRAM; re-enable it here or double-press BOOT on the Status screen.</p>
+    <div id="lanStatus" class="muted" style="font-size:12.5px;margin-bottom:8px">Checking LAN status...</div>
+    <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap">
+      <span id="apStateBadge" class="badge">Hotspot: ...</span>
+      <button class="small" id="apToggleBtn" onclick="toggleHotspot()">Toggle Hotspot</button>
+    </div>
     <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px;flex-wrap:wrap">
       <button class="small" id="lanScanBtn" onclick="scanLanWifi()">Scan Networks</button>
       <select id="lanScanList" style="flex:1;min-width:160px;display:none" onchange="pickLanWifi()"></select>
@@ -1809,7 +1813,29 @@ async function loadLanWifiStatus(){
     } else {
       el.innerHTML=`<span class="muted">Not connected (AP only at <span class="mono">${esc(w.apIp||"192.168.4.1")}</span>)</span>`;
     }
+    const apB=$("#apStateBadge"), apBtn=$("#apToggleBtn");
+    if(apB){
+      apB.textContent=w.apOn?`Hotspot: ON (${w.apIp||"192.168.4.1"})`:"Hotspot: OFF (STA only)";
+      apB.className="badge "+(w.apOn?"ok":"");
+    }
+    if(apBtn){
+      apBtn.dataset.on=w.apOn?"1":"0";
+      apBtn.textContent=w.apOn?"Turn Hotspot OFF":"Turn Hotspot ON";
+      apBtn.disabled=(w.apOn && !w.connected);
+    }
   }catch(e){ el.textContent="Unable to read WiFi status"; }
+}
+
+async function toggleHotspot(){
+  const btn=$("#apToggleBtn"); if(!btn) return;
+  const next=btn.dataset.on!=="1";
+  btn.disabled=true;
+  try{
+    await jpost("/api/wifi/hotspot",{enabled:next});
+    toast(next?"Hotspot enabled":"Hotspot disabled");
+    await loadLanWifiStatus();
+  }catch(e){ toast(e.message||"Hotspot toggle failed","err"); }
+  btn.disabled=false;
 }
 
 async function scanLanWifi(){
@@ -2999,6 +3025,14 @@ async function mediaUpload(){
 let bleTimer=null;
 function bluetoothView(){
   $("#view").innerHTML=`<div class="setwrap">
+    <div class="setcard"><h3>${icon("ble")} BLE Sleep &amp; Pairing Mode</h3>
+      <p class="desc">BLE stays asleep at boot to save ~45 KB of internal DRAM. Turn on Pairing Mode here (or double-press BOOT on the BLE screen) when you want to pair a phone companion app or BLE HID host.</p>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+        <span id="blePairBadge" class="badge">BLE: Checking...</span>
+        <button class="small primary" id="blePairBtn" onclick="bleTogglePairing()">Enter Pairing Mode</button>
+      </div>
+    </div>
+
     <div class="setcard"><h3>${icon("ble")} Bluetooth Dongle (BLE → USB HID)</h3>
       <p class="desc">Connect BLE keyboards, mice, and game controllers (Xbox BLE, 8BitDo BLE, modern BLE peripherals) and pass their inputs straight through to the PC over USB HID. Up to 3 devices simultaneously. <span class="muted">(ESP32-S3 supports Bluetooth Low Energy / BLE only, not Bluetooth Classic.)</span></p>
       <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
@@ -3079,9 +3113,31 @@ function bluetoothView(){
   bleProxRefresh();
   bleTimer=setInterval(()=>{ bleRefresh(); bleRemRefresh(); bleProxRefresh(); }, 2500);
 }
+async function bleTogglePairing(){
+  const btn=$("#blePairBtn"); if(!btn) return;
+  const next=btn.dataset.on!=="1";
+  btn.disabled=true;
+  try{
+    const r=await jpost("/api/ble/pairing",{enabled:next});
+    toast(r.pairing?"BLE Pairing Mode ON (advertising)":"BLE Pairing Mode OFF");
+    await bleRefresh();
+  }catch(e){ toast("BLE pairing toggle failed","err"); }
+  btn.disabled=false;
+}
 async function bleRefresh(){
   try{
-    const s=await api("/api/ble/status");
+    const [s,p]=await Promise.all([api("/api/ble/status"), api("/api/ble/pairing").catch(()=>null)]);
+    if(p){
+      const pb=$("#blePairBadge"), pbtn=$("#blePairBtn");
+      if(pb){
+        pb.textContent=p.connected?"BLE: Phone Connected":(p.pairing?"BLE: PAIRING (Advertising)":(p.awake?"BLE: Awake":"BLE: Sleeping"));
+        pb.className="badge "+(p.connected||p.pairing?"ok":"");
+      }
+      if(pbtn){
+        pbtn.dataset.on=p.pairing?"1":"0";
+        pbtn.textContent=p.pairing?"Stop Pairing / Sleep BLE":"Enter Pairing Mode";
+      }
+    }
     const st=$("#bleStat");
     if(st) st.textContent=s.status||(s.ready?"BLE Ready":"BLE Idle (click Scan to initialize)");
     const auto=$("#bleAuto"); if(auto) auto.checked=!!s.autoReconnect;

@@ -13,6 +13,8 @@ void handle();         // call from loop()
 void suspend();        // release port 80 (EvilAP takes over)
 void resume();         // re-bind port 80
 String localIP();
+bool   isHotspotActive();
+void   setHotspotEnabled(bool on);
 WebSrvShim* webServerPtr();
 
 } // namespace web

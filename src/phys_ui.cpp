@@ -12,6 +12,7 @@
 #include "media.h"
 #include "theme.h"
 #include "totp.h"
+#include "webserver.h"
 #include <ArduinoJson.h>
 #include <WiFi.h>
 #include <esp_heap_caps.h>
@@ -84,7 +85,8 @@ static void drawPageStatus(Adafruit_ST7735* t, int w, int h) {
     t->setTextSize(1);
 
     String staIp = (WiFi.status() == WL_CONNECTED) ? WiFi.localIP().toString() : String("offline");
-    String apIp  = WiFi.softAPIP().toString();
+    bool   apOn  = web::isHotspotActive();
+    String apIp  = apOn ? WiFi.softAPIP().toString() : String("OFF");
 
     t->setTextColor(C_TEAL, C_BG);
     t->setCursor(4, 19);
@@ -95,21 +97,32 @@ static void drawPageStatus(Adafruit_ST7735* t, int w, int h) {
     t->setTextColor(C_BLUE, C_BG);
     t->setCursor(4, 31);
     t->print("AP:  ");
-    t->setTextColor(C_FG, C_BG);
+    t->setTextColor(apOn ? C_FG : C_MUTED, C_BG);
     t->print(truncStr(apIp, 19));
 
     t->setTextColor(C_YELLOW, C_BG);
-    t->setCursor(4, 45);
+    t->setCursor(4, 43);
     t->print("BLE: ");
-    t->setTextColor(C_FG, C_BG);
-    t->print(bleapp::isConnected() ? "Phone" : (bleremote::isConnected() ? "HID Host" : "Adv"));
+    if (bleapp::isConnected()) {
+        t->setTextColor(C_TEAL, C_BG);
+        t->print("Phone");
+    } else if (bleremote::isConnected()) {
+        t->setTextColor(C_TEAL, C_BG);
+        t->print("HID Host");
+    } else if (bleapp::isPairingMode()) {
+        t->setTextColor(C_ORANGE, C_BG);
+        t->print("PAIRING");
+    } else if (bleapp::isAwake()) {
+        t->setTextColor(C_FG, C_BG);
+        t->print("Awake");
+    } else {
+        t->setTextColor(C_MUTED, C_BG);
+        t->print("Sleep");
+    }
 
     t->setTextColor(C_MUTED, C_BG);
-    t->setCursor(4, h - 12);
-    t->print("USB:");
-    t->print(g_state.usbHostPresent ? "ON " : "OFF ");
-    t->print("HID:");
-    t->print(ducky::stateString().substring(0, 5));
+    t->setCursor(4, h - 10);
+    t->print("2x:AP On/Off  Hold:Off");
 }
 
 static void drawPageTotp(Adafruit_ST7735* t, int w, int h) {
@@ -157,7 +170,7 @@ static void drawPageTotp(Adafruit_ST7735* t, int w, int h) {
 }
 
 static void drawPageBle(Adafruit_ST7735* t, int w, int h) {
-    drawHeader(t, w, "BLE SCANNER", PAGE_BLE);
+    drawHeader(t, w, "BLE / PAIRING", PAGE_BLE);
     size_t devs = 0;
     uint32_t trackers = 0, pkts = 0;
     String topName;
@@ -165,26 +178,39 @@ static void drawPageBle(Adafruit_ST7735* t, int w, int h) {
     blescan::summary(devs, trackers, pkts, topName, topRssi);
 
     t->setTextSize(1);
-    t->setTextColor(C_FG, C_BG);
+    t->setTextColor(C_YELLOW, C_BG);
     t->setCursor(4, 19);
-    t->printf("Devices: %u  (%s)", (unsigned)devs, blescan::isRunning() ? "SCAN" : "IDLE");
+    t->print("Mode: ");
+    if (bleapp::isConnected()) {
+        t->setTextColor(C_TEAL, C_BG);
+        t->print("CONNECTED");
+    } else if (bleapp::isPairingMode()) {
+        t->setTextColor(C_ORANGE, C_BG);
+        t->print("PAIRING ON");
+    } else if (bleapp::isAwake()) {
+        t->setTextColor(C_FG, C_BG);
+        t->print("AWAKE");
+    } else {
+        t->setTextColor(C_MUTED, C_BG);
+        t->print("SLEEP");
+    }
+
+    t->setTextColor(C_FG, C_BG);
+    t->setCursor(4, 32);
+    t->printf("Scan:%s  Dev:%u", blescan::isRunning() ? "ON " : "OFF", (unsigned)devs);
 
     t->setTextColor(trackers > 0 ? C_RED : C_TEAL, C_BG);
-    t->setCursor(4, 32);
-    t->printf("Trackers: %lu  Pkts: %lu", (unsigned long)trackers, (unsigned long)pkts);
-
-    t->setTextColor(C_BLUE, C_BG);
-    t->setCursor(4, 46);
+    t->setCursor(4, 45);
     if (topName.length()) {
         t->print(truncStr(topName, 16));
-        t->printf(" %ddBm", topRssi);
+        t->printf(" %ddB", topRssi);
     } else {
-        t->print("No beacons seen yet");
+        t->printf("Trackers: %lu  Pkts: %lu", (unsigned long)trackers, (unsigned long)pkts);
     }
 
     t->setTextColor(C_MUTED, C_BG);
     t->setCursor(4, h - 10);
-    t->print("2x: Toggle Scan");
+    t->print("2x:Pair On/Off Hold:Sc");
 }
 
 static void drawPageMem(Adafruit_ST7735* t, int w, int h) {
@@ -426,14 +452,23 @@ void onDoublePress() {
         if (n > 0) s_totpIdx = (s_totpIdx + 1) % n;
         s_dirty = true;
     } else if (s_page == PAGE_BLE) {
-        if (blescan::isRunning()) blescan::stop();
-        else blescan::start(6, true, true);
+        bleapp::setPairingMode(!bleapp::isPairingMode());
         s_dirty = true;
     } else if (s_page == PAGE_TIMER) {
         desktimer::togglePause();
         s_dirty = true;
-    } else if (s_page == PAGE_STATUS || s_page == PAGE_MEM) {
-        // On-demand refresh for status/memory stats
+    } else if (s_page == PAGE_STATUS) {
+        // Toggle Hotspot ON/OFF directly from the dongle
+        bool nextAp = !web::isHotspotActive();
+        if (!nextAp && WiFi.status() != WL_CONNECTED) {
+            // Keep AP on if LAN isn't connected; just refresh
+            s_dirty = true;
+        } else {
+            web::setHotspotEnabled(nextAp);
+            s_dirty = true;
+        }
+    } else if (s_page == PAGE_MEM) {
+        // On-demand refresh for memory stats
         s_dirty = true;
     } else {
         setPage(PAGE_TIMER);
@@ -452,6 +487,12 @@ void onLongPress() {
             const RGB okTeal = {0x00, 0xD0, 0xB0};
             hw::ledNotify(okTeal, 400);
         }
+        return;
+    }
+    if (s_page == PAGE_BLE) {
+        if (blescan::isRunning()) blescan::stop();
+        else blescan::start(6, true, true);
+        s_dirty = true;
         return;
     }
     if (s_page == PAGE_TIMER) {

@@ -24,6 +24,8 @@ void init();
 
 // Ensure shared NimBLE stack is initialized (safe to call from ble_app too).
 void ensureInitialized();
+// Called when NimBLE is deinitialized to enter BLE sleep.
+void markDeinitialized();
 
 // Periodic housekeeping (auto-reconnect saved devices when disconnected).
 // Call from loop(). Non-blocking.
