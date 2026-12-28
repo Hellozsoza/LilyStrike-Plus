@@ -8,7 +8,8 @@ class NimBLEServer;
 
 namespace bleremote {
 
-void attachToServer(NimBLEServer* server);   // called from bleapp::init()
+void attachToServer(NimBLEServer* server);   // called when BLE server wakes
+void detach();                               // called before NimBLEDevice::deinit()
 bool isReady();
 bool isConnected();
 String statusJson();

@@ -157,8 +157,19 @@ void attachToServer(NimBLEServer* server) {
     logLine("bleremote: HOGP BLE HID Peripheral attached (Keyboard + Mouse + Clicker)");
 }
 
-bool isReady()     { return s_hid != nullptr; }
-bool isConnected() { return s_server && s_server->getConnectedCount() > 0; }
+void detach() {
+    s_server = nullptr;
+    s_inKbd  = nullptr;
+    s_inMou  = nullptr;
+    s_inCon  = nullptr;
+    if (s_hid) {
+        delete s_hid;
+        s_hid = nullptr;
+    }
+}
+
+bool isReady()     { return s_hid != nullptr && NimBLEDevice::isInitialized(); }
+bool isConnected() { return NimBLEDevice::isInitialized() && s_server && s_server->getConnectedCount() > 0; }
 
 String statusJson() {
     JsonDocument doc;

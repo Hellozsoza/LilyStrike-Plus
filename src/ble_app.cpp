@@ -58,6 +58,7 @@ static QueueHandle_t         s_hidQueue  = nullptr;
 
 static volatile bool         s_awake     = false;
 static volatile bool         s_pairing   = false;
+static volatile bool         s_wakeReq   = false;
 static volatile bool         s_sleepReq  = false;
 static volatile bool         s_connected = false;
 static volatile bool         s_txSub     = false;
@@ -458,41 +459,42 @@ static void sleepIfIdle() {
         if (NimBLEDevice::isInitialized()) NimBLEDevice::stopAdvertising();
         return;
     }
+    // Detach all server/HID pointers BEFORE NimBLEDevice::deinit(true) frees them!
     if (NimBLEDevice::isInitialized()) {
         NimBLEDevice::stopAdvertising();
+    }
+    bleremote::detach();
+    s_server = nullptr;
+    s_chRx = s_chTx = s_chEvt = s_chHid = s_chInfo = nullptr;
+    if (NimBLEDevice::isInitialized()) {
         NimBLEDevice::deinit(true);
     }
     blehid::markDeinitialized();
-    s_server = nullptr;
-    s_chRx = s_chTx = s_chEvt = s_chHid = s_chInfo = nullptr;
     s_awake = false;
     logLine("bleapp: BLE asleep (internal DRAM reclaimed)");
+    physui::requestRedraw(physui::PAGE_STATUS);
+    physui::requestRedraw(physui::PAGE_BLE);
 }
 
 void init() {
     // Keep BLE asleep at boot until Pairing Mode or a BLE feature is explicitly started.
     s_awake   = false;
     s_pairing = false;
+    s_wakeReq = false;
+    s_sleepReq = false;
     logLine("bleapp: BLE sleeping at boot (enable Pairing Mode in Web UI or on device)");
 }
 
 void setPairingMode(bool on) {
-    s_pairing  = on;
-    s_sleepReq = false;
+    s_pairing = on;
+    // Defer NimBLE init/deinit to main loop() inside bleapp::handle() so
+    // async_tcp web handlers never block or run NimBLE teardown on a small stack.
     if (on) {
-        ensureServerReady();
-        if (s_awake && !s_connected) {
-            NimBLEDevice::startAdvertising();
-            logLine("bleapp: Pairing Mode ON (advertising as LilyStrike-Plus)");
-        }
+        s_sleepReq = false;
+        s_wakeReq  = true;
     } else {
-        if (NimBLEDevice::isInitialized()) {
-            NimBLEDevice::stopAdvertising();
-        }
-        logLine("bleapp: Pairing Mode OFF");
-        if (!s_connected) {
-            sleepIfIdle();
-        }
+        s_wakeReq  = false;
+        s_sleepReq = true;
     }
     physui::requestRedraw(physui::PAGE_STATUS);
     physui::requestRedraw(physui::PAGE_BLE);
@@ -536,9 +538,29 @@ static void tickConnectBlink() {
 
 void handle() {
     tickConnectBlink();
+    if (s_wakeReq) {
+        s_wakeReq = false;
+        if (s_pairing) {
+            ensureServerReady();
+            if (s_awake && !s_connected) {
+                NimBLEDevice::startAdvertising();
+                logLine("bleapp: Pairing Mode ON (advertising as LilyStrike-Plus)");
+            }
+            physui::requestRedraw(physui::PAGE_STATUS);
+            physui::requestRedraw(physui::PAGE_BLE);
+        }
+    }
     if (s_sleepReq) {
         s_sleepReq = false;
-        sleepIfIdle();
+        if (!s_pairing) {
+            if (NimBLEDevice::isInitialized()) {
+                NimBLEDevice::stopAdvertising();
+            }
+            logLine("bleapp: Pairing Mode OFF");
+            if (!s_connected) {
+                sleepIfIdle();
+            }
+        }
     }
     if (!s_hidQueue) return;
     HidPacket pkt;
