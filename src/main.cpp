@@ -23,6 +23,7 @@
 #include "serial_bridge.h"
 #include "desk_timer.h"
 #include "phys_ui.h"
+#include "theme.h"
 #include "cloud_ota.h"
 #include <esp_ota_ops.h>
 #include "pins.h"
@@ -121,6 +122,7 @@ void setup() {
     }
 
     configLoad(g_state.safeMode);   // true = ignore NVS, use defaults
+    theme::init();                  // load saved screen + Web UI theme palette
     if (g_state.safeMode)
         logLine("SAFE MODE: 3+ consecutive failed boots - running with DEFAULTS (your saved settings are untouched)");
     logLine(String("boot: ") + FW_NAME + " v" + FW_VERSION +

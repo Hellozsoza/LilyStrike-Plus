@@ -54,6 +54,7 @@
 #include "serial_bridge.h"
 #include "desk_timer.h"
 #include "phys_ui.h"
+#include "theme.h"
 #include "media.h"
 #include "ble_hid.h"
 #include "cloud_ota.h"
@@ -1959,6 +1960,18 @@ static void hPhysUiSet() {
     json(200, physui::statusJson());
 }
 
+// ---- Unified Theme System (Web UI + ST7735 Screen UI) ----------------------
+static void hThemeGet() {
+    requireAuth(); if (!isAuthed()) return;
+    json(200, theme::toJson());
+}
+static void hThemeSet() {
+    requireAuth(); if (!isAuthed()) return;
+    String err;
+    if (!theme::applyJson(server.arg("plain"), err)) return jsonErr(400, err);
+    json(200, theme::toJson());
+}
+
 // Binary upload: POST /api/filebin?path=/x  body {"b64":"<base64>"}
 // Buffered whole (small files) - deterministic, no streaming edge cases.
 static void hFileBin() {
@@ -2476,6 +2489,8 @@ void setupRoutes() {
     // Multi-page Physical UI
     server.on("/api/physui", HTTP_GET, hPhysUiGet);
     server.on("/api/physui", HTTP_POST, hPhysUiSet);
+    server.on("/api/theme", HTTP_GET, hThemeGet);
+    server.on("/api/theme", HTTP_POST, hThemeSet);
     server.on("/api/settings", HTTP_POST, hSettings);
     server.on("/api/settings", HTTP_GET, hSettingsGet);   // form loads saved values
     server.on("/login.html", HTTP_GET, hLoginHtml);

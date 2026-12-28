@@ -21,6 +21,7 @@ void handle();                      // call from loop() (refreshes active page)
 void setPage(uint8_t page);         // 0 = OFF, 1..6 = pages
 uint8_t currentPage();
 bool isActive();
+void renderStandaloneTimer();       // themed stopwatch/countdown screen (no %)
 
 // BOOT button gesture hooks called from main.cpp
 // Returns true if physical UI handled the gesture (false -> fall back to bootBtnScript)

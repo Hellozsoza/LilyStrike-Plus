@@ -4,6 +4,7 @@
 #include "desk_timer.h"
 #include "config.h"
 #include "hw.h"
+#include "phys_ui.h"
 #include <ArduinoJson.h>
 
 namespace desktimer {
@@ -171,19 +172,7 @@ void handle() {
     // Standalone screen rendering when started from Web UI (when phys_ui is not owning it)
     if (s_showScreen && (s_lastDrawMs == 0 || (now - s_lastDrawMs) >= 200)) {
         s_lastDrawMs = now;
-        if (s_alarm) {
-            uint16_t col = ((s_alarmStep >> 1) & 1) ? 0xF800 : 0xFFE0;
-            hw::screenProgress("TIME'S UP!", "Press BOOT to stop", 100, col);
-        } else if (s_mode == MODE_COUNTDOWN) {
-            int pct = s_targetMs ? (int)((remainingMs() * 100ULL) / s_targetMs) : 0;
-            uint16_t col = (remainingMs() <= 10000) ? 0xF800 : 0xFC03;
-            hw::screenProgress(s_running ? "Timer (Running)" : "Timer (Paused)",
-                               formattedTime(), pct, col);
-        } else {
-            int pct = (int)(((elapsedMs() / 1000UL) % 60UL) * 100UL / 60UL);
-            hw::screenProgress(s_running ? "Stopwatch" : "Stopwatch (Paused)",
-                               formattedTime(), pct, 0x8E0F);
-        }
+        physui::renderStandaloneTimer();
     }
 }
 

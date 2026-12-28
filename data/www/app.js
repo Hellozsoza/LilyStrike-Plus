@@ -76,17 +76,129 @@ const promptModal = (title, value="") => modal(`<label>${esc(title)}
   <button onclick="_closeModal(null)">Cancel</button></div>`);
 
 /* --------------------------------- theme --------------------------------- */
+const THEME_PRESETS = {
+  "gruvbox-dark":   { name:"Gruvbox Dark",   bg:"#282828", panel:"#3c3836", text:"#ebdbb2", muted:"#a89984", accent:"#fe8019", accent2:"#8ec07c", ok:"#b8bb26", warn:"#fabd2f", err:"#fb4934" },
+  "gruvbox-light":  { name:"Gruvbox Light",  bg:"#fbf1c7", panel:"#ebdbb2", text:"#3c3836", muted:"#7c6f64", accent:"#d65d0e", accent2:"#427b58", ok:"#79740e", warn:"#b57614", err:"#cc241d" },
+  "catppuccin":     { name:"Catppuccin",     bg:"#1e1e2e", panel:"#313244", text:"#cdd6f4", muted:"#a6adc8", accent:"#cba6f7", accent2:"#89dceb", ok:"#a6e3a1", warn:"#f9e2af", err:"#f38ba8" },
+  "nord":           { name:"Nord",           bg:"#2e3440", panel:"#3b4252", text:"#eceff4", muted:"#81a1c1", accent:"#88c0d0", accent2:"#8fbcbb", ok:"#a3be8c", warn:"#ebcb8b", err:"#bf616a" },
+  "dracula":        { name:"Dracula",        bg:"#282a36", panel:"#44475a", text:"#f8f8f2", muted:"#6272a4", accent:"#bd93f9", accent2:"#8be9fd", ok:"#50fa7b", warn:"#f1fa8c", err:"#ff5555" },
+  "tokyo-night":    { name:"Tokyo Night",    bg:"#1a1b26", panel:"#24283b", text:"#c0caf5", muted:"#565f89", accent:"#7aa2f7", accent2:"#7dcfff", ok:"#9ece6a", warn:"#e0af68", err:"#f7768e" },
+  "cyberpunk":      { name:"Cyberpunk",      bg:"#0d0221", panel:"#1a0b38", text:"#f4f0ff", muted:"#8b7aa8", accent:"#ff2a85", accent2:"#00f0ff", ok:"#39ff14", warn:"#ffe600", err:"#ff3131" },
+  "matrix":         { name:"Matrix",         bg:"#050a05", panel:"#0d1b0d", text:"#c8ffc8", muted:"#4f8a4f", accent:"#00ff41", accent2:"#39ff14", ok:"#00e676", warn:"#b2ff59", err:"#ff5252" },
+  "solarized-dark": { name:"Solarized Dark", bg:"#002b36", panel:"#073642", text:"#eee8d5", muted:"#839496", accent:"#cb4b16", accent2:"#2aa198", ok:"#859900", warn:"#b58900", err:"#dc322f" },
+};
+const THEME_ORDER = [...Object.keys(THEME_PRESETS), "custom"];
+let gThemeState = {
+  preset: "gruvbox-dark",
+  screenPreset: "gruvbox-dark",
+  sync: true,
+  custom: { ...THEME_PRESETS["gruvbox-dark"] }
+};
+delete gThemeState.custom.name;
+
+function hexToRgb(h) {
+  const s = (h || "#282828").replace("#", "");
+  const n = parseInt(s.length === 6 ? s : "282828", 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+function rgbToHex(r, g, b) {
+  const c = v => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0");
+  return "#" + c(r) + c(g) + c(b);
+}
+function mixHex(a, b, t) {
+  const [r1,g1,b1] = hexToRgb(a), [r2,g2,b2] = hexToRgb(b);
+  return rgbToHex(r1 + (r2 - r1) * t, g1 + (g2 - g1) * t, b1 + (b2 - b1) * t);
+}
+function hexLum(h) {
+  const [r,g,b] = hexToRgb(h).map(v => v / 255);
+  return 0.299 * r + 0.587 * g + 0.114 * b;
+}
+function resolveThemePalette(id) {
+  if (id === "custom") return gThemeState.custom;
+  if (id === "dark")   return THEME_PRESETS["gruvbox-dark"];
+  if (id === "light")  return THEME_PRESETS["gruvbox-light"];
+  return THEME_PRESETS[id] || THEME_PRESETS["gruvbox-dark"];
+}
+function applyThemePalette(pal) {
+  const st = document.documentElement.style;
+  const isLight = hexLum(pal.bg) > 0.55;
+  document.documentElement.dataset.theme = isLight ? "light" : "dark";
+  const [ar, ag, ab] = hexToRgb(pal.accent);
+  const bg2    = isLight ? mixHex(pal.bg, "#ffffff", 0.28) : mixHex(pal.bg, "#000000", 0.25);
+  const panel2 = isLight ? mixHex(pal.panel, pal.bg, 0.4)  : mixHex(pal.panel, pal.text, 0.08);
+  const border = mixHex(pal.panel, pal.muted, 0.42);
+  const btnFg  = hexLum(pal.accent) > 0.52 ? "#141414" : "#f8f8f2";
+  st.setProperty("--bg", pal.bg);
+  st.setProperty("--bg2", bg2);
+  st.setProperty("--panel", pal.panel);
+  st.setProperty("--panel2", panel2);
+  st.setProperty("--text", pal.text);
+  st.setProperty("--muted", pal.muted);
+  st.setProperty("--accent", pal.accent);
+  st.setProperty("--accent2", pal.accent2);
+  st.setProperty("--accent-dim", `rgba(${ar},${ag},${ab},0.16)`);
+  st.setProperty("--border", border);
+  st.setProperty("--ok", pal.ok);
+  st.setProperty("--warn", pal.warn);
+  st.setProperty("--err", pal.err);
+  st.setProperty("--btn-fg", btnFg);
+  st.setProperty("--glow", isLight ? "none" : `0 0 10px rgba(${ar},${ag},${ab},0.32)`);
+  $("#themeBtn").innerHTML = isLight
+    ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>'
+    : '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="5"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4" stroke="currentColor" stroke-width="2"/></svg>';
+}
+function saveThemeLocal() {
+  try { localStorage.setItem("ls-theme-v2", JSON.stringify(gThemeState)); } catch(e) {}
+}
 function initTheme() {
-  const saved = localStorage.getItem("ls-theme") || "dark";
-  document.documentElement.dataset.theme = saved;
-  $("#themeBtn").innerHTML = saved==="dark"
-    ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="5"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4" stroke="currentColor" stroke-width="2"/></svg>'
-    : '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>';
+  try {
+    const raw = localStorage.getItem("ls-theme-v2");
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.preset) gThemeState = { ...gThemeState, ...parsed };
+    } else {
+      const legacy = localStorage.getItem("ls-theme");
+      if (legacy === "light") gThemeState.preset = "gruvbox-light";
+    }
+  } catch(e) {}
+  applyThemePalette(resolveThemePalette(gThemeState.preset));
+}
+async function syncThemeFromDevice() {
+  try {
+    const r = await api("/api/theme");
+    if (r && r.preset) {
+      gThemeState.preset       = r.preset;
+      gThemeState.screenPreset = r.screenPreset || r.preset;
+      gThemeState.sync         = (r.sync !== undefined) ? !!r.sync : true;
+      if (r.custom) gThemeState.custom = { ...gThemeState.custom, ...r.custom };
+      saveThemeLocal();
+      applyThemePalette(resolveThemePalette(gThemeState.preset));
+      renderThemeUI();
+    }
+  } catch(e) {}
+}
+async function saveThemeToDevice(showToast = true) {
+  saveThemeLocal();
+  applyThemePalette(resolveThemePalette(gThemeState.preset));
+  renderThemeUI();
+  try {
+    await jpost("/api/theme", {
+      preset: gThemeState.preset,
+      screenPreset: gThemeState.sync ? gThemeState.preset : gThemeState.screenPreset,
+      sync: gThemeState.sync,
+      custom: gThemeState.custom
+    });
+    if (showToast) {
+      const label = gThemeState.preset === "custom" ? "Custom Theme" : (THEME_PRESETS[gThemeState.preset]?.name || gThemeState.preset);
+      toast(`Theme saved: ${label}`);
+    }
+  } catch(e) {}
 }
 $("#themeBtn").onclick = () => {
-  const cur = document.documentElement.dataset.theme;
-  localStorage.setItem("ls-theme", cur==="dark"?"light":"dark");
-  initTheme();
+  const idx = THEME_ORDER.indexOf(gThemeState.preset);
+  gThemeState.preset = THEME_ORDER[(idx + 1) % THEME_ORDER.length];
+  if (gThemeState.sync) gThemeState.screenPreset = gThemeState.preset;
+  saveThemeToDevice(true);
 };
 
 /* --------------------------------- EULA --------------------------------- */
@@ -2351,13 +2463,173 @@ function displayView(){
         <button class="small primary" onclick="dtCountdown(+$('#dtCustomSec').value||60)">Start (s)</button>
       </div>
     </div>
+
+    <div class="setcard" style="grid-column:1 / -1"><h3>${icon("display")} Themes &amp; Custom Theme Builder (Web UI + Screen)</h3>
+      <p class="desc">Pick a built-in theme or design your own custom palette. Saved to NVS and SD <code>/config.json</code> so both the Web UI and the 160×80 ST7735 screen keep your theme across reboots &amp; flashes.</p>
+      <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
+        <label style="margin:0;display:flex;align-items:center;gap:6px">
+          <input type="checkbox" id="thmSync" onchange="onThemeSyncToggle(this.checked)"> Sync Web UI &amp; Dongle Screen
+        </label>
+        <div id="thmScrWrap" style="display:none;align-items:center;gap:6px">
+          <span class="muted" style="font-size:12px">Dongle Screen Theme:</span>
+          <select id="thmScrSel" style="width:auto;padding:4px 8px" onchange="onScreenThemeChange(this.value)"></select>
+        </div>
+      </div>
+      <div id="themeGrid" class="theme-grid"></div>
+      <hr style="border:none;border-top:1px solid var(--border);margin:14px 0">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
+        <strong style="font-size:13px">Custom Theme Builder</strong>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+          <select id="thmLoadBase" style="width:auto;padding:4px 8px" title="Copy colors from preset"></select>
+          <button class="small" onclick="loadPresetIntoBuilder()">Load Preset</button>
+          <button class="small" onclick="exportThemeJson()">Export JSON</button>
+          <button class="small" onclick="importThemeJson()">Import JSON</button>
+        </div>
+      </div>
+      <div class="st7735-wrap">
+        <div id="thmBuilderGrid" class="theme-builder" style="flex:1;min-width:260px"></div>
+        <div>
+          <div class="muted" style="font-size:11px;margin-bottom:4px">Live 160×80 ST7735 Screen Preview</div>
+          <div id="st7735Prev" class="st7735-preview">
+            <div class="st7735-hdr" id="spHdr"><span id="spTitle">STOPWATCH</span><span id="spPg">6/6</span></div>
+            <div class="st7735-body">
+              <div class="st7735-time" id="spTime">01:24.6</div>
+              <div class="st7735-sub" id="spSub">RUNNING</div>
+            </div>
+            <div class="st7735-foot" id="spFoot"><span>2x:Start/Stop</span><span id="spWarn">Hold:Rst</span></div>
+          </div>
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px">
+        <button class="small primary" onclick="applyCustomTheme()">Apply &amp; Save Custom Theme</button>
+        <span class="muted" style="font-size:11.5px">Color changes preview live on the Web UI and screen mockup before saving.</span>
+      </div>
+    </div>
   </div>`;
   mediaRefresh();
   physUiRefresh();
   dtRefresh();
+  renderThemeUI();
+  syncThemeFromDevice();
   dispTimer=setInterval(()=>{ dtRefresh(); physUiRefresh(); }, 1000);
 }
 let dispTimer=null;
+const THEME_FIELDS = [
+  ["bg","Background"], ["panel","Panel / Header"], ["text","Text"],
+  ["muted","Muted"], ["accent","Accent"], ["accent2","Secondary"],
+  ["ok","OK / Good"], ["warn","Warning"], ["err","Error / Alert"]
+];
+function updateScreenPreview(pal) {
+  const p = $("#st7735Prev"); if (!p || !pal) return;
+  p.style.background = pal.bg;
+  $("#spHdr").style.background = pal.panel;
+  $("#spTitle").style.color = pal.accent;
+  $("#spPg").style.color = pal.muted;
+  $("#spTime").style.color = pal.accent2;
+  $("#spSub").style.color = pal.ok;
+  $("#spFoot").style.color = pal.muted;
+  $("#spWarn").style.color = pal.warn;
+}
+function renderThemeUI() {
+  const grid = $("#themeGrid");
+  if (!grid) return;
+  const syncCb = $("#thmSync"), scrWrap = $("#thmScrWrap"), scrSel = $("#thmScrSel"), baseSel = $("#thmLoadBase");
+  if (syncCb) syncCb.checked = !!gThemeState.sync;
+  if (scrWrap) scrWrap.style.display = gThemeState.sync ? "none" : "flex";
+  const allIds = [...Object.keys(THEME_PRESETS), "custom"];
+  if (scrSel) {
+    scrSel.innerHTML = allIds.map(id => {
+      const nm = id === "custom" ? "Custom Theme" : THEME_PRESETS[id].name;
+      return `<option value="${id}"${(gThemeState.screenPreset===id)?" selected":""}>${nm}</option>`;
+    }).join("");
+  }
+  if (baseSel && !baseSel.options.length) {
+    baseSel.innerHTML = Object.keys(THEME_PRESETS).map(id =>
+      `<option value="${id}">${THEME_PRESETS[id].name}</option>`
+    ).join("");
+  }
+  grid.innerHTML = allIds.map(id => {
+    const pal = resolveThemePalette(id);
+    const nm  = id === "custom" ? "Custom Theme" : THEME_PRESETS[id].name;
+    const act = gThemeState.preset === id ? " active" : "";
+    const dots = [pal.bg, pal.panel, pal.accent, pal.accent2, pal.text]
+      .map(c => `<i style="background:${c}"></i>`).join("");
+    return `<button type="button" class="theme-swatch${act}" onclick="pickThemePreset('${id}')">
+      <span class="ts-name">${nm}</span>
+      <span class="ts-dots">${dots}</span>
+    </button>`;
+  }).join("");
+
+  const bGrid = $("#thmBuilderGrid");
+  if (bGrid) {
+    bGrid.innerHTML = THEME_FIELDS.map(([k, lbl]) => `
+      <label class="theme-field"><span>${lbl}</span>
+        <input type="color" value="${gThemeState.custom[k] || '#282828'}"
+          oninput="onThemeColorInput('${k}', this.value)">
+      </label>`).join("");
+  }
+  updateScreenPreview(resolveThemePalette(gThemeState.sync ? gThemeState.preset : gThemeState.screenPreset));
+}
+function pickThemePreset(id) {
+  gThemeState.preset = id;
+  if (gThemeState.sync) gThemeState.screenPreset = id;
+  saveThemeToDevice(true);
+}
+function onThemeSyncToggle(checked) {
+  gThemeState.sync = !!checked;
+  if (gThemeState.sync) gThemeState.screenPreset = gThemeState.preset;
+  saveThemeToDevice(false);
+}
+function onScreenThemeChange(id) {
+  gThemeState.screenPreset = id;
+  saveThemeToDevice(true);
+}
+function onThemeColorInput(key, val) {
+  gThemeState.custom[key] = val;
+  applyThemePalette(gThemeState.custom);
+  updateScreenPreview(gThemeState.custom);
+}
+function loadPresetIntoBuilder() {
+  const id = $("#thmLoadBase")?.value || "gruvbox-dark";
+  const src = THEME_PRESETS[id];
+  if (!src) return;
+  for (const [k] of THEME_FIELDS) gThemeState.custom[k] = src[k];
+  renderThemeUI();
+  applyThemePalette(gThemeState.custom);
+  updateScreenPreview(gThemeState.custom);
+  toast(`Loaded ${src.name} into builder`);
+}
+function applyCustomTheme() {
+  gThemeState.preset = "custom";
+  if (gThemeState.sync) gThemeState.screenPreset = "custom";
+  saveThemeToDevice(true);
+}
+function exportThemeJson() {
+  const out = JSON.stringify(gThemeState.custom, null, 2);
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(out).then(() => toast("Custom theme JSON copied to clipboard"))
+      .catch(() => prompt("Copy custom theme JSON:", out));
+  } else {
+    prompt("Copy custom theme JSON:", out);
+  }
+}
+function importThemeJson() {
+  const raw = prompt("Paste custom theme JSON:");
+  if (!raw) return;
+  try {
+    const obj = JSON.parse(raw);
+    for (const [k] of THEME_FIELDS) {
+      if (typeof obj[k] === "string" && /^#[0-9a-fA-F]{6}$/.test(obj[k])) {
+        gThemeState.custom[k] = obj[k];
+      }
+    }
+    gThemeState.preset = "custom";
+    if (gThemeState.sync) gThemeState.screenPreset = "custom";
+    saveThemeToDevice(true);
+  } catch(e) {
+    toast("Invalid theme JSON", "err");
+  }
+}
 async function physUiRefresh(){
   const st=$("#physUiStat"); if(!st) return;
   try{
@@ -3255,6 +3527,7 @@ initTheme();
 buildNav();
 route();
 checkEula();
+syncThemeFromDevice();
 api("/api/status").then(s=>{
   if(s.fw){ $("#brandVer").textContent="v"+s.fw; $("#footVer").textContent=FW_FOOT; }
 }).catch(()=>{});

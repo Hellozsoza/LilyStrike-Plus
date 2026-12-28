@@ -10,6 +10,7 @@
 #include "ducky.h"
 #include "hw.h"
 #include "media.h"
+#include "theme.h"
 #include "totp.h"
 #include <ArduinoJson.h>
 #include <WiFi.h>
@@ -25,16 +26,16 @@ static size_t   s_totpIdx    = 0;
 static uint32_t s_lastDrawMs = 0;
 static bool     s_dirty      = false;
 
-// Gruvbox Dark RGB565 palette
-static constexpr uint16_t C_BG     = 0x2945; // #282828
-static constexpr uint16_t C_HDR    = 0x39C7; // #3c3836
-static constexpr uint16_t C_FG     = 0xED76; // #ebdbb2
-static constexpr uint16_t C_MUTED  = 0xA4D0; // #a89984
-static constexpr uint16_t C_ORANGE = 0xFC03; // #fe8019
-static constexpr uint16_t C_TEAL   = 0x8E0F; // #8ec07c
-static constexpr uint16_t C_YELLOW = 0xFDE5; // #fabd2f
-static constexpr uint16_t C_RED    = 0xFA46; // #fb4934
-static constexpr uint16_t C_BLUE   = 0x8533; // #83a598
+// Dynamic screen theme palette (loaded from theme::screenColors())
+#define C_BG     (theme::screenColors().bg)
+#define C_HDR    (theme::screenColors().panel)
+#define C_FG     (theme::screenColors().text)
+#define C_MUTED  (theme::screenColors().muted)
+#define C_ORANGE (theme::screenColors().accent)
+#define C_TEAL   (theme::screenColors().accent2)
+#define C_YELLOW (theme::screenColors().warn)
+#define C_RED    (theme::screenColors().err)
+#define C_BLUE   (theme::screenColors().ok)
 
 static const char* pageName(uint8_t p) {
     switch (p) {
@@ -255,18 +256,34 @@ static void drawPageClock(Adafruit_ST7735* t, int w, int h) {
     t->print("Hold BOOT: Screen Off");
 }
 
-static void drawPageTimer(Adafruit_ST7735* t, int w, int h) {
+static void drawPageTimer(Adafruit_ST7735* t, int w, int h, bool showPageNum = true) {
     bool isCd = (desktimer::mode() == desktimer::MODE_COUNTDOWN);
-    drawHeader(t, w, isCd ? "COUNTDOWN" : "STOPWATCH", PAGE_TIMER);
+    t->fillScreen(C_BG);
+    t->fillRect(0, 0, w, 14, C_HDR);
+    t->setTextWrap(false);
+    t->setTextSize(1);
+    t->setTextColor(C_ORANGE, C_HDR);
+    t->setCursor(4, 3);
+    t->print(isCd ? "COUNTDOWN" : "STOPWATCH");
+    if (showPageNum) {
+        char pg[8];
+        snprintf(pg, sizeof(pg), "%u/%u", (unsigned)PAGE_TIMER, (unsigned)(PAGE_COUNT - 1));
+        int pw = strlen(pg) * 6;
+        t->setTextColor(C_MUTED, C_HDR);
+        t->setCursor(w - pw - 4, 3);
+        t->print(pg);
+    }
 
     if (desktimer::isAlarmActive()) {
         t->setTextSize(2);
         t->setTextColor(C_RED, C_BG);
-        t->setCursor(16, 26);
+        int ax = (w - 10 * 12) / 2;
+        t->setCursor(ax < 2 ? 2 : ax, 26);
         t->print("TIME'S UP!");
         t->setTextSize(1);
         t->setTextColor(C_YELLOW, C_BG);
-        t->setCursor(12, 54);
+        int bx = (w - 18 * 6) / 2;
+        t->setCursor(bx < 2 ? 2 : bx, 54);
         t->print("Press BOOT to stop");
         return;
     }
@@ -275,16 +292,24 @@ static void drawPageTimer(Adafruit_ST7735* t, int w, int h) {
     t->setTextSize(2);
     t->setTextColor(desktimer::isRunning() ? C_TEAL : C_YELLOW, C_BG);
     int tx = (w - (int)ts.length() * 12) / 2;
-    t->setCursor(tx < 2 ? 2 : tx, 24);
+    t->setCursor(tx < 2 ? 2 : tx, isCd ? 24 : 28);
     t->print(ts);
 
-    int pct = 0;
-    if (isCd && desktimer::targetMs() > 0) {
-        pct = (int)((desktimer::remainingMs() * 100ULL) / desktimer::targetMs());
+    if (isCd) {
+        int pct = (desktimer::targetMs() > 0)
+            ? (int)((desktimer::remainingMs() * 100ULL) / desktimer::targetMs())
+            : 0;
+        uint16_t barCol = (desktimer::remainingMs() <= 10000) ? C_RED : C_ORANGE;
+        drawBar(t, 4, h - 22, w - 8, 8, pct, barCol);
     } else {
-        pct = (int)(((desktimer::elapsedMs() / 1000UL) % 60UL) * 100UL / 60UL);
+        // Pure stopwatch: no percentage or progress bar — just clean RUNNING / PAUSED state
+        const char* st = desktimer::isRunning() ? "RUNNING" : "PAUSED";
+        t->setTextSize(1);
+        t->setTextColor(desktimer::isRunning() ? C_BLUE : C_YELLOW, C_BG);
+        int sx = (w - (int)strlen(st) * 6) / 2;
+        t->setCursor(sx < 2 ? 2 : sx, 50);
+        t->print(st);
     }
-    drawBar(t, 4, h - 22, w - 8, 8, pct, isCd ? C_ORANGE : C_TEAL);
 
     t->setTextSize(1);
     t->setTextColor(C_MUTED, C_BG);
@@ -331,6 +356,16 @@ void setPage(uint8_t page) {
 
 uint8_t currentPage() { return s_page; }
 bool    isActive()    { return s_page != PAGE_OFF; }
+
+void renderStandaloneTimer() {
+    if (!hw::tft) return;
+    media::stop();
+    totp::displayOnScreen(-1);
+    hw::screenOn();
+    hw::tftLock();
+    drawPageTimer(hw::tft, hw::screenWidth(), hw::screenHeight(), false);
+    hw::tftUnlock();
+}
 
 void handle() {
     if (s_page == PAGE_OFF) return;

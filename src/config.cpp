@@ -5,6 +5,7 @@
 #include "mcp.h"
 #include "crypt.h"
 #include "msc.h"
+#include "theme.h"
 #include "wifiattack.h"
 #include <ArduinoJson.h>
 #include <SD_MMC.h>
@@ -168,6 +169,10 @@ bool configSaveToSD() {
         }
         p.end();
     }
+    {
+        JsonObject root = doc.as<JsonObject>();
+        theme::exportToJsonObject(&root);
+    }
 
     sdLock();
     File f = SD_MMC.open(SD_CONFIG_TMP, FILE_WRITE);
@@ -281,6 +286,10 @@ static bool configLoadFromSD() {
         if (doc["spoofProduct"].is<const char*>()) p.putString("product", doc["spoofProduct"].as<const char*>());
         if (doc["spoofSerial"].is<const char*>())  p.putString("serial", doc["spoofSerial"].as<const char*>());
         p.end();
+    }
+    {
+        JsonObjectConst root = doc.as<JsonObjectConst>();
+        theme::importFromJsonObject(&root);
     }
     return true;
 }

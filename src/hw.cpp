@@ -10,6 +10,7 @@
 // ============================================================================
 #include "hw.h"
 #include "media.h"
+#include "theme.h"
 #include "utf8_font.h"
 #include "crypt.h"
 #include "pins.h"
@@ -281,12 +282,13 @@ void screenProgress(const String& title, const String& subtitle, int pct, uint16
         return; // nothing changed, skip SPI traffic
     }
 
-    const uint16_t BG      = 0x2104; // Gruvbox dark #282828
-    const uint16_t FG      = 0xF758; // Gruvbox cream #ebdbb2
-    const uint16_t MUTED   = 0xA4D1; // Gruvbox gray #a89984
-    const uint16_t TRACK   = 0x39A7; // Gruvbox dark track #3c3836
-    const uint16_t BORDER  = 0x6B2C; // Gruvbox border #665c54
-    const uint16_t FILL    = (pct >= 100) ? 0x8E0F : barColor565; // teal on 100%, else accent
+    const auto& tc   = theme::screenColors();
+    const uint16_t BG      = tc.bg;
+    const uint16_t FG      = tc.text;
+    const uint16_t MUTED   = tc.muted;
+    const uint16_t TRACK   = tc.panel;
+    const uint16_t BORDER  = tc.muted;
+    const uint16_t FILL    = (pct >= 100) ? tc.accent2 : barColor565;
 
     tftLock();
     int16_t W = tft->width();
