@@ -48,18 +48,7 @@ jobs:
         run: pip install --upgrade platformio
 
       - name: Regenerate Web UI build_id.txt
-        run: |
-          python3 - <<'PY'
-          import hashlib, pathlib
-          h = hashlib.sha256()
-          for p in sorted(pathlib.Path('data/www').rglob('*')):
-              if p.is_file() and p.name != 'build_id.txt':
-                  h.update(str(p).encode())
-                  h.update(p.read_bytes())
-          bid = h.hexdigest()[:16]
-          pathlib.Path('data/www/build_id.txt').write_text(bid)
-          print('webuiHash =', bid)
-          PY
+        run: python3 tools/update_manifest.py --webui-hash
 
       - name: Build firmware.bin
         run: pio run -e t-dongle-s3-plus
@@ -71,24 +60,7 @@ jobs:
         run: |
           cp .pio/build/t-dongle-s3-plus/firmware.bin flasher/firmware.bin
           cp .pio/build/t-dongle-s3-plus/littlefs.bin flasher/littlefs.bin
-          python3 - <<'PY'
-          import json, hashlib, pathlib, datetime
-          mpath = pathlib.Path('flasher/manifest.json')
-          m = json.loads(mpath.read_text())
-          fw_bytes = pathlib.Path('flasher/firmware.bin').read_bytes()
-          app_sha = fw_bytes[32 + 144 : 32 + 176].hex()
-          webui_hash = pathlib.Path('data/www/build_id.txt').read_text().strip()
-          m['appSha256'] = app_sha
-          m['webuiHash'] = webui_hash
-          m['builtAt'] = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
-          for b in m.get('builds', []):
-              for p in b.get('parts', []):
-                  fp = pathlib.Path('flasher') / p['path']
-                  if fp.exists():
-                      p['sha256'] = hashlib.sha256(fp.read_bytes()).hexdigest()
-          mpath.write_text(json.dumps(m, indent=2) + '\n')
-          print('Updated manifest:', app_sha[:16], webui_hash)
-          PY
+          python3 tools/update_manifest.py --manifest
 
       - name: Commit & push updated OTA artifacts
         run: |
