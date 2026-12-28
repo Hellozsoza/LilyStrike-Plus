@@ -2454,15 +2454,16 @@ function displayView(){
     </div>
 
     <div class="setcard"><h3>${icon("bolt")} Multi-Page Physical UI (BOOT Button)</h3>
-      <p class="desc">Cycle the 160×80 ST7735 screen with the BOOT button: <b>Short press</b> = next page, <b>Double press</b> = page action (next TOTP / toggle BLE scan / start-pause timer), <b>Long press</b> = USB-type TOTP / reset timer / screen off.</p>
+      <p class="desc">Cycle the 160×80 ST7735 screen with the BOOT button: <b>Short press</b> = next page, <b>Double press</b> = page action (toggle Hotspot / next TOTP / toggle BLE Pairing / start-pause timer / check or install Cloud OTA), <b>Long press</b> = USB-type TOTP / toggle BLE Scan / reset timer / screen off.</p>
       <div id="physUiStat" class="muted" style="font-size:12px;margin-bottom:8px"></div>
       <div style="display:flex;gap:6px;flex-wrap:wrap">
         <button class="small" onclick="physUiSet(1)">1. IP / Status</button>
         <button class="small" onclick="physUiSet(2)">2. TOTP 2FA</button>
-        <button class="small" onclick="physUiSet(3)">3. BLE Scanner</button>
+        <button class="small" onclick="physUiSet(3)">3. BLE / Pairing</button>
         <button class="small" onclick="physUiSet(4)">4. DRAM / PSRAM</button>
         <button class="small" onclick="physUiSet(5)">5. Quick Clock</button>
         <button class="small" onclick="physUiSet(6)">6. Stopwatch / Timer</button>
+        <button class="small" onclick="physUiSet(7)">7. Cloud OTA</button>
         <button class="small" onclick="jpost('/api/physui/refresh',{}).then(()=>toast('Screen refreshed'))">Refresh Screen</button>
         <button class="small danger" onclick="physUiSet(0)">Screen Off</button>
       </div>

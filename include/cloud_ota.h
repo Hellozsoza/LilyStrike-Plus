@@ -20,4 +20,19 @@ String statusJson();
 // True while a cloud update task is active.
 bool isRunning();
 
+// Asynchronous manifest check for the on-device physical UI (non-blocking).
+struct CheckSummary {
+    bool   checked         = false;
+    bool   checking        = false;
+    bool   ok              = false;
+    bool   updateAvailable = false;
+    bool   fwChanged       = false;
+    bool   fsChanged       = false;
+    String version;
+    String error;
+};
+
+bool         startCheckAsync();
+CheckSummary lastCheck();
+
 } // namespace cloudota

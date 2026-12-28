@@ -14,7 +14,8 @@ enum Page : uint8_t {
     PAGE_MEM    = 4,
     PAGE_CLOCK  = 5,
     PAGE_TIMER  = 6,
-    PAGE_COUNT  = 7
+    PAGE_OTA    = 7,
+    PAGE_COUNT  = 8
 };
 
 void handle();                      // call from loop() (event-driven: only redraws when requested)

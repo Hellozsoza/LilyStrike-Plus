@@ -5,6 +5,7 @@
 #include "ble_app.h"
 #include "ble_remote.h"
 #include "ble_scanner.h"
+#include "cloud_ota.h"
 #include "config.h"
 #include "desk_timer.h"
 #include "ducky.h"
@@ -12,6 +13,7 @@
 #include "media.h"
 #include "theme.h"
 #include "totp.h"
+#include "version.h"
 #include "webserver.h"
 #include <ArduinoJson.h>
 #include <WiFi.h>
@@ -46,6 +48,7 @@ static const char* pageName(uint8_t p) {
         case PAGE_MEM:    return "DRAM / PSRAM";
         case PAGE_CLOCK:  return "CLOCK";
         case PAGE_TIMER:  return "TIMER";
+        case PAGE_OTA:    return "CLOUD OTA";
         default:          return "OFF";
     }
 }
@@ -343,6 +346,89 @@ static void drawPageTimer(Adafruit_ST7735* t, int w, int h, bool showPageNum = t
     t->print("2x:Start/Stop Hold:Rst");
 }
 
+static void drawPageOta(Adafruit_ST7735* t, int w, int h) {
+    drawHeader(t, w, "CLOUD OTA", PAGE_OTA);
+    t->setTextSize(1);
+
+    if (WiFi.status() != WL_CONNECTED) {
+        t->setTextColor(C_RED, C_BG);
+        t->setCursor(4, 22);
+        t->print("WiFi: Offline");
+        t->setTextColor(C_MUTED, C_BG);
+        t->setCursor(4, 36);
+        t->print("Connect LAN WiFi first");
+        t->setCursor(4, h - 10);
+        t->print("Hold BOOT: Screen Off");
+        return;
+    }
+
+    cloudota::CheckSummary chk = cloudota::lastCheck();
+    if (chk.checking) {
+        t->setTextColor(C_YELLOW, C_BG);
+        t->setCursor(4, 24);
+        t->print("Checking GitHub...");
+        t->setTextColor(C_MUTED, C_BG);
+        t->setCursor(4, 38);
+        t->print("Please wait...");
+        return;
+    }
+
+    if (!chk.checked) {
+        t->setTextColor(C_FG, C_BG);
+        t->setCursor(4, 20);
+        t->print("Installed: " FW_VERSION);
+        t->setTextColor(C_TEAL, C_BG);
+        t->setCursor(4, 34);
+        t->print("Ready to check cloud");
+        t->setTextColor(C_MUTED, C_BG);
+        t->setCursor(4, h - 10);
+        t->print("2x:Check   Hold:Off");
+        return;
+    }
+
+    if (!chk.ok) {
+        t->setTextColor(C_RED, C_BG);
+        t->setCursor(4, 20);
+        t->print("Check Failed:");
+        t->setTextColor(C_FG, C_BG);
+        t->setCursor(4, 34);
+        t->print(truncStr(chk.error.length() ? chk.error : String("Unknown error"), 25));
+        t->setTextColor(C_MUTED, C_BG);
+        t->setCursor(4, h - 10);
+        t->print("2x:Retry   Hold:Off");
+        return;
+    }
+
+    if (chk.updateAvailable) {
+        t->setTextColor(C_ORANGE, C_BG);
+        t->setCursor(4, 19);
+        t->print("UPDATE AVAILABLE!");
+        t->setTextColor(C_YELLOW, C_BG);
+        t->setCursor(4, 33);
+        if (chk.fwChanged && chk.fsChanged) t->print("New: FW + WebUI");
+        else if (chk.fwChanged)             t->print("New: Firmware");
+        else                                t->print("New: WebUI");
+        t->setTextColor(C_FG, C_BG);
+        t->setCursor(4, 46);
+        t->print("Cloud: " + truncStr(chk.version.length() ? chk.version : String("latest"), 18));
+        t->setTextColor(C_MUTED, C_BG);
+        t->setCursor(4, h - 10);
+        t->print("2x:Install  Hold:Chk");
+    } else {
+        t->setTextColor(C_TEAL, C_BG);
+        t->setCursor(4, 20);
+        t->print("Up to date!");
+        t->setTextColor(C_FG, C_BG);
+        t->setCursor(4, 34);
+        t->print("Version: " + truncStr(chk.version.length() ? chk.version : String(FW_VERSION), 16));
+        t->setTextColor(C_MUTED, C_BG);
+        t->setCursor(4, 47);
+        t->print("FW & WebUI match cloud");
+        t->setCursor(4, h - 10);
+        t->print("2x:Recheck  Hold:Off");
+    }
+}
+
 static void renderNow() {
     if (s_page == PAGE_OFF || !hw::tft) return;
     media::stop();
@@ -360,6 +446,7 @@ static void renderNow() {
         case PAGE_MEM:    drawPageMem(hw::tft, w, h);    break;
         case PAGE_CLOCK:  drawPageClock(hw::tft, w, h);  break;
         case PAGE_TIMER:  drawPageTimer(hw::tft, w, h);  break;
+        case PAGE_OTA:    drawPageOta(hw::tft, w, h);    break;
         default: break;
     }
     hw::tftUnlock();
@@ -423,6 +510,7 @@ void handle() {
 }
 
 bool onShortPress() {
+    if (cloudota::isRunning()) return true;
     if (desktimer::isAlarmActive()) {
         desktimer::stopAlarm();
         s_dirty = true;
@@ -438,6 +526,7 @@ bool onShortPress() {
 }
 
 void onDoublePress() {
+    if (cloudota::isRunning()) return;
     if (desktimer::isAlarmActive()) {
         desktimer::stopAlarm();
         s_dirty = true;
@@ -467,6 +556,19 @@ void onDoublePress() {
             web::setHotspotEnabled(nextAp);
             s_dirty = true;
         }
+    } else if (s_page == PAGE_OTA) {
+        cloudota::CheckSummary chk = cloudota::lastCheck();
+        if (chk.checking) return;
+        if (chk.checked && chk.ok && chk.updateAvailable) {
+            String target = (chk.fwChanged && chk.fsChanged) ? "both"
+                          : (chk.fwChanged ? "firmware" : "webui");
+            String err;
+            if (!cloudota::startUpdate(target, err)) {
+                hw::screenProgress("Update Failed", err, 0, 0xF800);
+            }
+        } else {
+            cloudota::startCheckAsync();
+        }
     } else if (s_page == PAGE_MEM) {
         // On-demand refresh for memory stats
         s_dirty = true;
@@ -476,6 +578,7 @@ void onDoublePress() {
 }
 
 void onLongPress() {
+    if (cloudota::isRunning()) return;
     if (desktimer::isAlarmActive()) {
         desktimer::stopAlarm();
         s_dirty = true;
@@ -499,6 +602,13 @@ void onLongPress() {
         desktimer::reset();
         s_dirty = true;
         return;
+    }
+    if (s_page == PAGE_OTA) {
+        cloudota::CheckSummary chk = cloudota::lastCheck();
+        if (chk.checked && chk.ok && chk.updateAvailable && !chk.checking) {
+            cloudota::startCheckAsync();
+            return;
+        }
     }
     setPage(PAGE_OFF);
 }

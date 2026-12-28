@@ -10,6 +10,7 @@
 #include "hw.h"
 #include "config.h"
 #include "crypt.h"
+#include "phys_ui.h"
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
@@ -78,6 +79,7 @@ static bool   s_rebooting = false;
 static int    s_progress  = 0;
 static String s_stage     = "Idle";
 static String s_error     = "";
+static CheckSummary s_lastCheck;
 
 static void ensureMutex() {
     if (!s_mtx) s_mtx = xSemaphoreCreateMutex();
@@ -965,9 +967,122 @@ String checkJson() {
     doc["sdReady"]         = (psramStagingAvailable() || hw::sdMount());
     doc["psramStaging"]    = psramStagingAvailable();
 
+    lock();
+    s_lastCheck.checked         = true;
+    s_lastCheck.checking        = false;
+    s_lastCheck.ok              = true;
+    s_lastCheck.updateAvailable = (fwChanged || fsChanged);
+    s_lastCheck.fwChanged       = fwChanged;
+    s_lastCheck.fsChanged       = fsChanged;
+    s_lastCheck.version         = m.version;
+    s_lastCheck.error           = "";
+    unlock();
+    physui::requestRedraw(physui::PAGE_OTA);
+
     String out;
     serializeJson(doc, out);
     return out;
+}
+
+static void checkTask(void*) {
+    if (WiFi.status() != WL_CONNECTED) {
+        lock();
+        s_lastCheck.checked         = true;
+        s_lastCheck.checking        = false;
+        s_lastCheck.ok              = false;
+        s_lastCheck.updateAvailable = false;
+        s_lastCheck.error           = "WiFi offline";
+        unlock();
+        physui::requestRedraw(physui::PAGE_OTA);
+        vTaskDelete(nullptr);
+        return;
+    }
+
+    ManifestInfo m = fetchManifestSafe();
+    if (!m.ok) {
+        lock();
+        s_lastCheck.checked         = true;
+        s_lastCheck.checking        = false;
+        s_lastCheck.ok              = false;
+        s_lastCheck.updateAvailable = false;
+        s_lastCheck.error           = m.error.length() ? m.error : "Manifest fetch failed";
+        unlock();
+        physui::requestRedraw(physui::PAGE_OTA);
+        vTaskDelete(nullptr);
+        return;
+    }
+
+    Preferences p;
+    p.begin("cloudota", true);
+    String nvsFw = p.getString("fwSha", "");
+    String nvsFs = p.getString("fsSha", "");
+    p.end();
+
+    String runAppSha  = runningAppSha256();
+    String instUiHash = installedWebUiHash();
+
+    bool fwChanged = true;
+    if (m.appSha.length() && runAppSha.length()) {
+        fwChanged = !runAppSha.equalsIgnoreCase(m.appSha);
+    } else {
+        fwChanged = !nvsFw.equalsIgnoreCase(m.fwSha);
+    }
+
+    bool fsChanged = true;
+    if (m.webuiHash.length() && instUiHash.length()) {
+        fsChanged = !instUiHash.equalsIgnoreCase(m.webuiHash);
+    } else if (nvsFs.length()) {
+        fsChanged = !nvsFs.equalsIgnoreCase(m.fsSha);
+    }
+
+    lock();
+    s_lastCheck.checked         = true;
+    s_lastCheck.checking        = false;
+    s_lastCheck.ok              = true;
+    s_lastCheck.fwChanged       = fwChanged;
+    s_lastCheck.fsChanged       = fsChanged;
+    s_lastCheck.updateAvailable = (fwChanged || fsChanged);
+    s_lastCheck.version         = m.version;
+    s_lastCheck.error           = "";
+    unlock();
+
+    physui::requestRedraw(physui::PAGE_OTA);
+    vTaskDelete(nullptr);
+}
+
+bool startCheckAsync() {
+    if (s_running) return false;
+    lock();
+    if (s_lastCheck.checking) { unlock(); return false; }
+    s_lastCheck.checking = true;
+    s_lastCheck.error    = "";
+    unlock();
+    physui::requestRedraw(physui::PAGE_OTA);
+
+    BaseType_t ok = xTaskCreatePinnedToCoreWithCaps(
+        checkTask, "ota_chk", 8192, nullptr, 1, nullptr, 0,
+        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (ok != pdPASS) {
+        ok = xTaskCreatePinnedToCore(checkTask, "ota_chk", 8192, nullptr, 1, nullptr, 0);
+    }
+    if (ok != pdPASS) {
+        lock();
+        s_lastCheck.checking = false;
+        s_lastCheck.checked  = true;
+        s_lastCheck.ok       = false;
+        s_lastCheck.error    = "Out of memory";
+        unlock();
+        physui::requestRedraw(physui::PAGE_OTA);
+        return false;
+    }
+    return true;
+}
+
+CheckSummary lastCheck() {
+    lock();
+    CheckSummary copy = s_lastCheck;
+    unlock();
+    return copy;
 }
 
 bool startUpdate(const String& target, String& errOut) {
@@ -988,6 +1103,7 @@ bool startUpdate(const String& target, String& errOut) {
     if (t != "both" && t != "firmware" && t != "webui") t = "both";
 
     s_running = true;
+    physui::releaseScreen();
     setState("Starting cloud update...", 0);
     auto* args = new TaskArgs{t};
     BaseType_t ok = xTaskCreatePinnedToCore(updateTask, "cloud_ota", 8192, args, 1, nullptr, 0);
