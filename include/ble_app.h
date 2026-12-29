@@ -18,6 +18,7 @@ void init();
 // Enable or disable BLE Pairing Mode (wakes NimBLE & advertises when true;
 // stops advertising and puts BLE back to sleep when idle & false).
 void setPairingMode(bool on);
+void cancelBootAutoBle(const char* reason);
 bool isPairingMode();
 bool isAwake();
 

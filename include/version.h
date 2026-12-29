@@ -3,5 +3,5 @@
 // ============================================================================
 #pragma once
 #define FW_NAME        "LilyStrike"
-#define FW_VERSION     "2.1.1"
+#define FW_VERSION     "2.2.0"
 #define FW_AUTHOR      "LilyStrike Project"

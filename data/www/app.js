@@ -2453,6 +2453,34 @@ function displayView(){
       <div id="mediaList" class="media-list"></div>
     </div>
 
+    <div class="setcard"><h3>${icon("bolt")} RGB LED Control (APA102)</h3>
+      <p class="desc">Set custom color and hardware 5-bit brightness (0–100%) on the onboard APA102 RGB LED. Temporary status blinks automatically restore your chosen LED state.</p>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
+        <input id="ledColor" type="color" value="#8000c0" style="width:46px;height:32px;padding:2px;cursor:pointer" oninput="ledApply(true)">
+        <div style="flex:1;min-width:140px">
+          <div style="display:flex;justify-content:space-between;font-size:12px" class="muted">
+            <span>Brightness</span><span id="ledBrightLbl">32%</span>
+          </div>
+          <input id="ledBright" type="range" min="0" max="100" value="32" style="width:100%" oninput="$('#ledBrightLbl').textContent=this.value+'%'" onchange="ledApply(true)">
+        </div>
+        <button class="small primary" onclick="ledApply(true)">On</button>
+        <button class="small danger" onclick="ledApply(false)">Off</button>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+        <span class="muted" style="font-size:12px">Presets:</span>
+        <button class="small" style="border-color:#fb4934" onclick="ledPreset('#ff0000')">Red</button>
+        <button class="small" style="border-color:#fe8019" onclick="ledPreset('#ff4800')">Orange</button>
+        <button class="small" style="border-color:#fabd2f" onclick="ledPreset('#ffcc00')">Yellow</button>
+        <button class="small" style="border-color:#b8bb26" onclick="ledPreset('#00e838')">Green</button>
+        <button class="small" style="border-color:#8ec07c" onclick="ledPreset('#00d0b0')">Teal</button>
+        <button class="small" style="border-color:#83a598" onclick="ledPreset('#0060ff')">Blue</button>
+        <button class="small" style="border-color:#d3869b" onclick="ledPreset('#8000c0')">Purple</button>
+        <button class="small" style="border-color:#ff2090" onclick="ledPreset('#ff2090')">Pink</button>
+        <button class="small" style="border-color:#ebdbb2" onclick="ledPreset('#ffffff')">White</button>
+      </div>
+      <div id="ledStat" class="muted" style="font-size:12px;margin-top:6px"></div>
+    </div>
+
     <div class="setcard"><h3>${icon("bolt")} Multi-Page Physical UI (BOOT Button)</h3>
       <p class="desc">Cycle the 160×80 ST7735 screen with the BOOT button: <b>Short press</b> = next page, <b>Double press</b> = page action (toggle Hotspot / next TOTP / toggle BLE Pairing / start-pause timer / check or install Cloud OTA), <b>Long press</b> = USB-type TOTP / toggle BLE Scan / reset timer / screen off.</p>
       <div id="physUiStat" class="muted" style="font-size:12px;margin-bottom:8px"></div>
@@ -2535,11 +2563,36 @@ function displayView(){
     </div>
   </div>`;
   mediaRefresh();
+  ledRefresh();
   physUiRefresh();
   dtRefresh();
   renderThemeUI();
   syncThemeFromDevice();
   dispTimer=setInterval(()=>{ dtRefresh(); physUiRefresh(); }, 1000);
+}
+async function ledRefresh() {
+  try {
+    const r = await jget("/api/led");
+    if (!r || !r.ok) return;
+    if ($("#ledColor") && r.hex) $("#ledColor").value = r.hex;
+    if ($("#ledBright") && r.pct !== undefined) {
+      $("#ledBright").value = r.pct;
+      if ($("#ledBrightLbl")) $("#ledBrightLbl").textContent = r.pct + "%";
+    }
+    if ($("#ledStat")) $("#ledStat").textContent = r.on ? `LED ON · ${r.hex.toUpperCase()} · ${r.pct}% (${r.brightness}/31)` : `LED OFF · last ${r.hex.toUpperCase()} (${r.pct}%)`;
+  } catch(_) {}
+}
+async function ledApply(on) {
+  const hex = $("#ledColor") ? $("#ledColor").value : "#8000c0";
+  const pct = $("#ledBright") ? parseInt($("#ledBright").value, 10) : 32;
+  const r = await jpost("/api/led", { on, hex, pct });
+  if (r && r.ok) {
+    if ($("#ledStat")) $("#ledStat").textContent = r.on ? `LED ON · ${r.hex.toUpperCase()} · ${r.pct}% (${r.brightness}/31)` : `LED OFF · last ${r.hex.toUpperCase()} (${r.pct}%)`;
+  }
+}
+function ledPreset(hex) {
+  if ($("#ledColor")) $("#ledColor").value = hex;
+  ledApply(true);
 }
 let dispTimer=null;
 const THEME_FIELDS = [

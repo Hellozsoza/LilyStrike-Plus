@@ -1415,13 +1415,74 @@ static void hSpoofSet() {
 // ---- hardware test endpoints (also used by Step-2 SCREEN_/LED_ commands) ---
 static void hDevLed() {
     requireAuth(); if (!isAuthed()) return;
-    // /api/dev/led?r=255&g=0&b=0   /api/dev/led?off=1
-    if (server.arg("off") == "1") { hw::ledOff(); return json(200, "{\"ok\":true}"); }
+    // /api/dev/led?r=255&g=0&b=0[&brightness=10]   /api/dev/led?off=1
+    bool curOn; RGB curC; uint8_t curB;
+    hw::ledGetState(curOn, curC, curB);
+    if (server.arg("off") == "1") { hw::ledSetUser(false, curC, curB); return json(200, "{\"ok\":true}"); }
     RGB c{(uint8_t)server.arg("r").toInt(),
           (uint8_t)server.arg("g").toInt(),
           (uint8_t)server.arg("b").toInt()};
-    hw::ledSet(c);
+    uint8_t b = curB;
+    if (server.hasArg("brightness")) b = (uint8_t)constrain(server.arg("brightness").toInt(), 0, 31);
+    else if (server.hasArg("pct"))   b = (uint8_t)constrain((server.arg("pct").toInt() * 31 + 50) / 100, 0, 31);
+    hw::ledSetUser(true, c, b);
     json(200, "{\"ok\":true}");
+}
+static String ledStateJson() {
+    bool on; RGB c; uint8_t b;
+    hw::ledGetState(on, c, b);
+    char hex[8];
+    snprintf(hex, sizeof(hex), "#%02x%02x%02x", c.r, c.g, c.b);
+    int pct = (b * 100 + 15) / 31;
+    JsonDocument out;
+    out["ok"]         = true;
+    out["on"]         = on;
+    out["r"]          = c.r;
+    out["g"]          = c.g;
+    out["b"]          = c.b;
+    out["hex"]        = hex;
+    out["brightness"] = b;
+    out["pct"]        = pct;
+    String s; serializeJson(out, s);
+    return s;
+}
+static void hLedGet() {
+    requireAuth(); if (!isAuthed()) return;
+    json(200, ledStateJson());
+}
+static void hLedSet() {
+    requireAuth(); if (!isAuthed()) return;
+    JsonDocument doc;
+    if (deserializeJson(doc, server.arg("plain"))) {
+        return jsonErr(400, "invalid JSON");
+    }
+    bool on; RGB c; uint8_t b;
+    hw::ledGetState(on, c, b);
+    if (doc["on"].is<bool>()) on = doc["on"].as<bool>();
+    else                      on = true;
+    if (doc["hex"].is<const char*>()) {
+        String h = doc["hex"].as<String>();
+        h.trim();
+        if (h.startsWith("#")) h = h.substring(1);
+        if (h.length() == 6) {
+            uint32_t v = strtoul(h.c_str(), nullptr, 16);
+            c.r = (v >> 16) & 0xFF;
+            c.g = (v >> 8) & 0xFF;
+            c.b = v & 0xFF;
+        }
+    } else {
+        if (doc["r"].is<int>()) c.r = (uint8_t)constrain(doc["r"].as<int>(), 0, 255);
+        if (doc["g"].is<int>()) c.g = (uint8_t)constrain(doc["g"].as<int>(), 0, 255);
+        if (doc["b"].is<int>()) c.b = (uint8_t)constrain(doc["b"].as<int>(), 0, 255);
+    }
+    if (doc["brightness"].is<int>()) {
+        b = (uint8_t)constrain(doc["brightness"].as<int>(), 0, 31);
+    } else if (doc["pct"].is<int>()) {
+        int pct = constrain(doc["pct"].as<int>(), 0, 100);
+        b = (uint8_t)((pct * 31 + 50) / 100);
+    }
+    hw::ledSetUser(on, c, b);
+    json(200, ledStateJson());
 }
 static uint16_t parseHex565(String h, uint16_t def565) {
     h.trim();
@@ -2390,6 +2451,8 @@ void handle() {
             s_hotspotOn = false;
             logLine("wifi: LAN connected - hotspot disabled (re-enable in Web UI or double-press BOOT on Status page)");
         }
+        // Auto-sleep boot BLE when connected to an AP (even if no other device connected)
+        bleapp::cancelBootAutoBle("connected to AP");
         // AP-connected indicator: 1.5 s solid orange LED + refresh/open IP / Status UI page
         const RGB staOrange = {0xFF, 0x48, 0x00};
         hw::ledNotify(staOrange, 1500);
@@ -2405,12 +2468,12 @@ void handle() {
     // (covers router power-cycles, out-of-range recovery, and post-scan drops)
     if (cfg.staEnabled && strlen(cfg.staSSID) > 0 && WiFi.status() != WL_CONNECTED &&
         !evilap::running() && !evilap::karmaProbing() && !wifiattack::busy()) {
-        // Fallback watchdog: if hotspot is off and LAN stays offline for >=30s,
+        // Fallback watchdog: if hotspot is off and LAN stays offline for >20s,
         // automatically bring the fallback hotspot back up so the dongle is never unreachable.
         if (!s_hotspotOn) {
             if (s_staLostSince == 0) {
                 s_staLostSince = millis();
-            } else if (millis() - s_staLostSince >= 30000) {
+            } else if (millis() - s_staLostSince >= 20000) {
                 s_staLostSince  = 0;
                 s_hotspotForced = false; // auto-disable again once LAN reconnects
                 s_hotspotOn     = true;
@@ -2418,7 +2481,7 @@ void handle() {
                 WiFi.softAP(cfg.wifiSSID, strlen(cfg.wifiPass) >= 8 ? cfg.wifiPass : "dongle1234",
                             6, cfg.wifiHidden ? 1 : 0);
                 MDNS.enableWorkstation(ESP_IF_WIFI_AP);
-                logLine("wifi: LAN offline >30s - fallback hotspot re-enabled");
+                logLine("wifi: LAN offline >20s - fallback hotspot re-enabled");
                 physui::requestRedraw(physui::PAGE_STATUS);
                 wsPushStatus();
             }
@@ -2653,6 +2716,8 @@ void setupRoutes() {
     server.on("/api/notify", HTTP_POST, hNotifyPush);
     server.on("/api/notify", HTTP_DELETE, hNotifyClear);
     server.on("/api/notify/dismiss", HTTP_POST, hNotifyDismiss);
+    server.on("/api/led", HTTP_GET, hLedGet);
+    server.on("/api/led", HTTP_POST, hLedSet);
     server.on("/api/theme", HTTP_GET, hThemeGet);
     server.on("/api/theme", HTTP_POST, hThemeSet);
     server.on("/api/settings", HTTP_POST, hSettings);

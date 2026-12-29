@@ -48,7 +48,12 @@ void tftUnlock() {
 static APA102<LED_DI_PIN, LED_CI_PIN> apaStrip;
 static const uint16_t APA_COUNT = 1;
 static rgb_color apaBuf[APA_COUNT];
-static const uint8_t APA_BRIGHT = 10;   // 0-31; this LED is blinding at max
+static const uint8_t APA_BRIGHT_DEFAULT = 10; // 0-31; this LED is blinding at max
+
+// User-controlled steady LED state (restored after temporary status flashes)
+static bool    s_userLedOn     = false;
+static RGB     s_userLedColor  = {0x80, 0x00, 0xC0};
+static uint8_t s_userLedBright = APA_BRIGHT_DEFAULT; // 0..31
 
 // Extra clock pulses with data LOW after a frame - required for the global
 // brightness register to actually latch on some APA102 batches. Without
@@ -64,30 +69,56 @@ static void apaLatch() {
 
 static uint32_t s_ledNotifyUntil = 0;
 
+static void ledWriteRaw(const RGB& c, uint8_t bright31) {
+    if (bright31 > 31) bright31 = 31;
+    apaBuf[0] = rgb_color(c.r, c.g, c.b);
+    apaStrip.write(apaBuf, APA_COUNT, bright31);
+    apaLatch();
+}
+
 void ledSet(const RGB& c) {
     s_ledNotifyUntil = 0;
-    apaBuf[0] = rgb_color(c.r, c.g, c.b);
-    apaStrip.write(apaBuf, APA_COUNT, APA_BRIGHT);
-    apaLatch();
+    ledWriteRaw(c, s_userLedBright > 0 ? s_userLedBright : APA_BRIGHT_DEFAULT);
 }
 void ledOff() {
     s_ledNotifyUntil = 0;
-    apaBuf[0] = rgb_color(0, 0, 0);
-    apaStrip.write(apaBuf, APA_COUNT, 0);   // brightness 0 = fully dark
-    apaLatch();
+    RGB z = {0, 0, 0};
+    ledWriteRaw(z, 0);   // brightness 0 = fully dark
+}
+void ledSetUser(bool on, const RGB& c, uint8_t brightness31) {
+    if (brightness31 > 31) brightness31 = 31;
+    s_userLedOn     = on;
+    s_userLedColor  = c;
+    s_userLedBright = brightness31;
+    s_ledNotifyUntil = 0;
+    if (on && brightness31 > 0) ledWriteRaw(c, brightness31);
+    else { RGB z = {0, 0, 0}; ledWriteRaw(z, 0); }
+}
+void ledGetState(bool& on, RGB& c, uint8_t& brightness31) {
+    on           = s_userLedOn;
+    c            = s_userLedColor;
+    brightness31 = s_userLedBright;
+}
+void ledRestoreUser() {
+    s_ledNotifyUntil = 0;
+    if (s_userLedOn && s_userLedBright > 0) {
+        ledWriteRaw(s_userLedColor, s_userLedBright);
+    } else if (cfg.ledOnBoot) {
+        RGB p = {0x80, 0x00, 0xC0};
+        ledWriteRaw(p, s_userLedBright > 0 ? s_userLedBright : APA_BRIGHT_DEFAULT);
+    } else {
+        RGB z = {0, 0, 0};
+        ledWriteRaw(z, 0);
+    }
 }
 void ledNotify(const RGB& c, uint32_t durationMs) {
-    apaBuf[0] = rgb_color(c.r, c.g, c.b);
-    apaStrip.write(apaBuf, APA_COUNT, APA_BRIGHT);
-    apaLatch();
+    ledWriteRaw(c, s_userLedBright > 0 ? s_userLedBright : APA_BRIGHT_DEFAULT);
     uint32_t until = millis() + durationMs;
     s_ledNotifyUntil = until ? until : 1;
 }
 void ledTick() {
     if (s_ledNotifyUntil && (int32_t)(millis() - s_ledNotifyUntil) >= 0) {
-        s_ledNotifyUntil = 0;
-        if (cfg.ledOnBoot) { RGB p = {0x80, 0x00, 0xC0}; ledSet(p); }
-        else ledOff();
+        ledRestoreUser();
     }
 }
 

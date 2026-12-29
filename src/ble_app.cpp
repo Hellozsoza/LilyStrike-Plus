@@ -58,6 +58,7 @@ static QueueHandle_t         s_hidQueue  = nullptr;
 
 static volatile bool         s_awake     = false;
 static volatile bool         s_pairing   = false;
+static volatile bool         s_bootAutoBle = false;
 static volatile bool         s_wakeReq   = false;
 static volatile bool         s_sleepReq  = false;
 static volatile bool         s_connected = false;
@@ -264,9 +265,10 @@ static uint32_t      s_connBlinkAt      = 0;
 // ---- NimBLE Server & Characteristic Callbacks -------------------------------
 class AppServerCallbacks : public NimBLEServerCallbacks {
     void onConnect(NimBLEServer* pServer, NimBLEConnInfo& connInfo) override {
-        s_connected  = true;
-        s_pairing    = false; // stop discoverable pairing once connected
-        s_sleepReq   = false;
+        s_connected   = true;
+        s_pairing     = false; // stop discoverable pairing once connected
+        s_bootAutoBle = false; // boot window satisfied by BLE connection
+        s_sleepReq    = false;
         s_connHandle = connInfo.getConnHandle();
         s_connMtu    = pServer->getPeerMTU(s_connHandle);
         if (s_connMtu < 23) s_connMtu = 23;
@@ -477,16 +479,18 @@ static void sleepIfIdle() {
 }
 
 void init() {
-    // Keep BLE asleep at boot until Pairing Mode or a BLE feature is explicitly started.
-    s_awake   = false;
-    s_pairing = false;
-    s_wakeReq = false;
-    s_sleepReq = false;
-    logLine("bleapp: BLE sleeping at boot (enable Pairing Mode in Web UI or on device)");
+    // Enable BLE at boot until a device connects (via BLE or hotspot) or STA connects to an AP.
+    s_awake       = false;
+    s_pairing     = true;
+    s_bootAutoBle = true;
+    s_wakeReq     = true;
+    s_sleepReq    = false;
+    logLine("bleapp: BLE enabled at boot (auto-sleeps on AP/hotspot/BLE connect)");
 }
 
 void setPairingMode(bool on) {
-    s_pairing = on;
+    s_bootAutoBle = false; // explicit user choice overrides boot auto-sleep
+    s_pairing     = on;
     // Defer NimBLE init/deinit to main loop() inside bleapp::handle() so
     // async_tcp web handlers never block or run NimBLE teardown on a small stack.
     if (on) {
@@ -496,6 +500,18 @@ void setPairingMode(bool on) {
         s_wakeReq  = false;
         s_sleepReq = true;
     }
+    physui::requestRedraw(physui::PAGE_STATUS);
+    physui::requestRedraw(physui::PAGE_BLE);
+}
+
+void cancelBootAutoBle(const char* reason) {
+    if (!s_bootAutoBle) return;
+    s_bootAutoBle = false;
+    if (s_connected) return; // keep active BLE client session alive
+    s_pairing  = false;
+    s_wakeReq  = false;
+    s_sleepReq = true;
+    logLine(String("bleapp: auto-sleeping boot BLE (") + (reason ? reason : "connected") + ")");
     physui::requestRedraw(physui::PAGE_STATUS);
     physui::requestRedraw(physui::PAGE_BLE);
 }
@@ -529,7 +545,7 @@ static void tickConnectBlink() {
         case 3: hw::ledSet(BLINK_GREEN); break; // Blink 2: Green ON
         case 4: hw::ledOff();            break; // Blink 2 OFF
         case 5: hw::ledSet(BLINK_PINK);  break; // Blink 3: Pink ON
-        case 6: hw::ledOff();            // Blink 3 OFF -> done
+        case 6: hw::ledRestoreUser(); // Blink 3 OFF -> restore user LED
         default:
             s_connBlinkStep = 0;
             break;

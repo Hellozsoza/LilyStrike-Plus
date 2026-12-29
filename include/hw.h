@@ -20,6 +20,9 @@ bool initAll();
 // produced no visible frame updates on this hardware.)
 void ledSet(const RGB& c);          // set + show
 void ledOff();
+void ledSetUser(bool on, const RGB& c, uint8_t brightness31); // user color + 0..31 brightness
+void ledGetState(bool& on, RGB& c, uint8_t& brightness31);
+void ledRestoreUser();              // restore user steady LED after temporary blink
 void ledNotify(const RGB& c, uint32_t durationMs);  // non-blocking timed LED flash
 void ledTick();                     // call from loop() to expire timed LED flash
 

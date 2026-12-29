@@ -1,6 +1,6 @@
 {
   "name": "LilyStrike Plus",
-  "version": "2.1.1",
+  "version": "2.2.0",
   "new_install_improv": false,
   "new_install_enable_erase": true,
   "builds": [
@@ -25,17 +25,17 @@
         {
           "path": "firmware.bin",
           "offset": 65536,
-          "sha256": "66ee4b908bbab8d30688caf9526df64824b450d8c4711d643445a34e9501b86f"
+          "sha256": "d0720582c253f3ce97f9e14a8e402c530914aa2703d1992944267840b4013e21"
         },
         {
           "path": "littlefs.bin",
           "offset": 13172736,
-          "sha256": "960cfc674fe96bdd5347da2abbeba58684219339115c84e5d07e2cf560772be7"
+          "sha256": "f33b0c1fe911bb893f7dbe5bae28c34b557a172d62f35b9d47021611c6c46c5f"
         }
       ]
     }
   ],
-  "appSha256": "d520c8229f3bbf5bb21663c2dfda3251d9e3b5bdcd7e30708dbad3dcc78ace73",
-  "webuiHash": "e16f6a8672e72cc1",
-  "builtAt": "2026-12-29T11:28:00Z"
+  "appSha256": "e33ffe015c89e57ba04f0b216b0062bd28611fac93141d019ab6f05e948e5c45",
+  "webuiHash": "7bf24bfd534f088f",
+  "builtAt": "2026-12-29T19:46:05Z"
 }

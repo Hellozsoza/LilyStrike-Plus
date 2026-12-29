@@ -234,6 +234,7 @@ void loop() {
         s_apClientJoined = false;
         const RGB apTeal = {0x00, 0xD0, 0xB0};
         hw::ledNotify(apTeal, 1500);
+        bleapp::cancelBootAutoBle("hotspot client connected");
         logLine("wifi: new hotspot client connected");
     }
     hw::ledTick();
