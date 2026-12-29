@@ -84,7 +84,7 @@ void WebSrvShim::on(const char* path, WebRequestMethodComposite method, THandler
     _routes.push_back({ String(path), method, fn });
 
     auto* h = new AsyncCallbackWebHandler();
-    h->setUri(path); h->setMethod(method);
+    h->setUri(AsyncURIMatcher::exact(path)); h->setMethod(method);
     h->onBody([](AsyncWebServerRequest* r, uint8_t* d, size_t len, size_t index, size_t total) {
         s_bodies[r] += String((const char*)d, len);
         if (s_bodies[r].length() > 65536) s_bodies[r] = s_bodies[r].substring(0, 65536);
