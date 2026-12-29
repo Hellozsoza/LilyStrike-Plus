@@ -4,11 +4,9 @@
 
 # LilyStrike Plus
 
-**Advanced pentest, BadUSB, IR remote & display toolkit for the LILYGO T-Dongle-S3 Plus**
+**Advanced pentest, BadUSB, BLE, IR remote & smart-dongle toolkit for the LILYGO T-Dongle-S3 Plus**
 
-Fork of [SaturnsVoid/LilyStrike](https://github.com/SaturnsVoid/LilyStrike) extended for the **LILYGO T-Dongle-S3 Plus** (v1.1.0-plus) with GPIO7 IR TV remote emulation + TV-B-Gone, PNG/JPG/GIF image display on the built-in screen, 180°/4-way rotatable screen orientation, and quote-aware DuckyScript argument parsing (`"..."` / `'...'`).
-
-LilyStrike turns a $10-looking USB dongle into a complete offensive-security toolkit: HID payload execution, IR TV remote control, WiFi recon & attacks, an encrypted storage volume, a full web UI with live WebSocket updates, and an MCP server so an AI assistant can drive the device directly.
+Fork of [SaturnsVoid/LilyStrike](https://github.com/SaturnsVoid/LilyStrike) extensively expanded for the **LILYGO T-Dongle-S3 Plus** (**v2.1.0**) with a multi-page physical UI, on-demand BLE companion/HID/scanner stack, Flipper Zero `.ir` parser & IR macro scheduler, TOTP hardware token, Serial-to-WebSocket bridge, PNG/JPG/GIF display, notification sync overlay, unified theming, and automated Cloud OTA via GitHub Actions.
 
 > ⚠️ **AUTHORIZED USE ONLY.** LilyStrike is a penetration-testing tool. Using it against computers, networks, or WiFi systems you do not own or have *written* permission to test is illegal in most jurisdictions. The firmware displays an End-User License Agreement on first use and logs every action to an encrypted log on the card. You are responsible for how you use it.
 
@@ -20,98 +18,99 @@ LilyStrike turns a $10-looking USB dongle into a complete offensive-security too
 
 | Component | Detail |
 |---|---|
-| Board | LILYGO T-Dongle-S3 Plus (ESP32-S3, 16 MB QIO flash, 8 MB OPI PSRAM) — standard T-Dongle-S3 also supported via `-e t-dongle-s3` |
-| Display | ST7735 160×80 color LCD (SPI), rotatable 0° / 90° / 180° / 270° with 180° flip |
-| IR Emitter | Infrared LED on GPIO7 (`PIN_IR_SEND`) for TV remote emulation & TV-B-Gone |
-| LED | APA102-2020 addressable RGB |
-| Storage | microSD card (shares the USB connector through the MSC stack) + LittleFS fallback |
-| Button | BOOT (GPIO0) — safe-mode reset / WAIT_BUTTON trigger |
-| USB | TinyUSB: HID keyboard + mouse + mass storage, simultaneously |
+| Board | LILYGO T-Dongle-S3 Plus (ESP32-S3, 16 MB QIO flash, 8 MB OPI PSRAM with automatic heap overflow) — standard T-Dongle-S3 also supported via `-e t-dongle-s3` |
+| Display | ST7735 160×80 color LCD (SPI), 4-way rotatable (0° / 90° / 180° / 270°) + 180° flip, UTF-8 / Hungarian & emoji font support |
+| IR Emitter | Infrared LED on GPIO7 (`PIN_IR_SEND`) for TV remote emulation, Flipper `.ir` playback & TV-B-Gone |
+| LED | APA102-2020 addressable RGB (boot status, WiFi/AP connect, BLE pairing/connect, notification & timer alerts) |
+| Storage | microSD card (FAT32, USB MSC capable, NVS config backup/restore) + LittleFS web UI |
+| Button | BOOT (GPIO0) — multi-page Physical UI navigation (short/double/long press), configurable script trigger, notification dismiss, safe-mode reset |
+| USB | TinyUSB: HID keyboard (Hungarian layout default) + mouse + gamepad + mass storage |
 
 ## Feature overview
 
-- **IR TV Remote Emulator & TV-B-Gone** — control 10 major TV brands (Samsung, LG, Sony, Panasonic, Philips, TCL/Roku, Hisense, Toshiba, Vizio, Sharp) via the built-in GPIO7 IR LED, transmit custom protocol/hex codes or raw µs timings, or sweep 24 universal TV-B-Gone power-off codes
-- **PNG, JPG & Animated GIF Display** — upload and display pictures and animated GIFs on the built-in 160×80 ST7735 screen with automatic aspect-ratio scaling and PSRAM buffering
-- **Rotatable Screen** — one-click **Flip 180°** (plus 0° / 90° / 180° / 270° modes) saved in NVS so pictures and text are never upside down when plugged into the opposite USB side
-- **DuckyScript interpreter** — HID payloads with quoted-string argument support (`"..."` and `'...'` count strings with spaces as a single argument and pass them as-is), variables, conditionals (`IF_OS` / `IF_SSID` / `IF_WIFI`), flow control, host-OS fingerprinting, IR & display commands (`IR_TV`, `IR_SEND`, `IR_RAW`, `IR_TVBGONE`, `SCREEN_IMG`, `SCREEN_ROTATE`), and 55+ device commands (see [`docs/DUCKYSCRIPT.md`](docs/DUCKYSCRIPT.md))
-- **Script Studio** — browser IDE with syntax highlighting, encrypted script storage on the SD card, per-script keyboard layout and description
-- **Live packet analyzer** — channel-hopping 802.11 monitor: frame counts, AP list with BSSID/channel/security, last-frame decode, optional `.pcap` capture to SD
-- **Deauth attack** — targeted deauthentication with 5 method variants and live TX counters
-- **EvilAP + Karma** — rogue access point with a customizable captive portal (credential harvesting), plus Karma mode that spawns portals mirroring the networks devices are probing for
-- **Host recon** — ARP sweep + TCP port scanner once the device has joined a network
-- **False thumbdrive mode** — boots as an innocent read-only USB drive; screen and LED stay dark; hold nothing, look like storage
-- **USB storage (MSC)** — expose the SD card over USB on demand (can be combined with encrypted storage)
-- **Self-destruct** — one-tap (or scripted) wipe of all secrets and settings
-- **Safe mode** — 3 consecutive failed boots ⇒ factory defaults in RAM, so the device is always recoverable
-- **Scheduler & autostart** — run scripts on plug-in, on an interval, or at an absolute time
-- **Power modes** — Low (80 MHz / 10 dBm), Normal (160 MHz / 17 dBm), High (240 MHz / 19.5 dBm)
-- **MAC spoofing** — hardware default, per-boot random, or a fixed custom MAC
-- **External tunnel** — reach the device's web UI from anywhere through a tiny relay (see `tools/relay_server.py`)
-- **MCP server** — 12 tools so Claude/any MCP client can enumerate scripts, run payloads, and read device state (see [`docs/MCP.md`](docs/MCP.md))
-- **Live web UI** — dark-themed, WebSocket-driven console: status strip updates every 2 s, log lines stream as they happen
-- **Encrypted everything** — scripts, logs, settings and captures are AES-256-GCM encrypted at rest with your own encryption password
+### Core & Physical UI
+- **7-Page Physical UI (BOOT button)** — event-driven on-screen interface with zero polling flicker:
+  1. **Status** — WiFi/LAN IP, hotspot toggle (double-press BOOT), uptime, memory
+  2. **Clock** — NTP-synced time with CET/CEST (`Europe/Budapest`) timezone
+  3. **BLE** — on-demand BLE Pairing Mode toggle (BLE sleeps at boot to save RAM/power until activated)
+  4. **TOTP** — live 6-digit RFC 6238 authenticator codes with countdown bar
+  5. **Timer / Stopwatch** — desk stopwatch & countdown timer with APA102 LED alarm
+  6. **Quick Actions** — launch configured payloads / actions directly from the dongle
+  7. **Cloud OTA** — check GitHub for updates and flash directly from the device screen with no external device
+- **Notification Sync API Overlay** — external apps or scripts push notifications via `POST /api/notify`; themed popups overlay any active screen for **3–10 seconds** (auto-scaled to text length), optionally blink the LED, can be dismissed via BOOT press or API, and cleanly restore the previous screen
+- **Unified Theme System & Custom Theme Builder** — Gruvbox Dark default plus multiple built-in presets and a full custom color palette builder that syncs across both the Web UI and the 160×80 ST7735 screen
+- **PNG, JPG & Animated GIF Display** — upload and display pictures and animated GIFs with automatic aspect-ratio scaling, PSRAM buffering, and 4-way screen rotation
+- **SD Config Persistence** — settings, WiFi credentials, and themes mirror to SD so configuration survives reflashes
+
+### Bluetooth (NimBLE)
+- **BLE HID Dongle Passthrough** — connect Bluetooth keyboards, mice, and gamepads to the dongle and forward them straight to the host PC over USB HID
+- **BLE HID Remote** — act as a Bluetooth media/presentation/keyboard remote for phones, tablets, or laptops
+- **BLE Scanner & Proximity Logger** — scan nearby BLE devices with RSSI tracking and proximity logging
+- **BLE Companion GATT Server** — full RPC bridge exposing every Web UI API over BLE for native phone/watch companion apps, kept asleep until Pairing Mode is explicitly enabled (Web UI or Physical UI Page 3)
+
+### Infrared
+- **IR TV Remote Emulator & TV-B-Gone** — 10 major TV brands (Samsung, LG, Sony, Panasonic, Philips, TCL/Roku, Hisense, Toshiba, Vizio, Sharp), custom protocol/hex or raw µs codes, and 24-code TV-B-Gone sweep
+- **Flipper Zero `.ir` File Parser** — upload standard Flipper Zero `.ir` files (both `parsed` and `raw` signals) and trigger buttons from the Web UI, API, or DuckyScript
+- **IR Macro Scheduler** — chain timed IR sequences and run them on demand or on a schedule
+
+### Security, BadUSB, WiFi & Dev Tools
+- **DuckyScript Interpreter** — Hungarian keyboard layout by default, quote-aware string arguments (`"..."` and `'...'`), variables, `IF_OS` / `IF_SSID` / `IF_WIFI`, host-OS fingerprinting, IR/BLE/display commands (`IR_TV`, `IR_SEND`, `IR_RAW`, `IR_TVBGONE`, `SCREEN_IMG`, `SCREEN_ROTATE`, `BLE_*`), and 55+ commands (see [`docs/DUCKYSCRIPT.md`](docs/DUCKYSCRIPT.md))
+- **Live Control** — remote keyboard/mouse injection with physical PC keyboard passthrough when opened from a computer
+- **TOTP Hardware Token** — RFC 6238 TOTP generator supporting Base32 secrets, on-screen display, and USB HID auto-type
+- **Serial-to-WebSocket Bridge** — stream UART/serial traffic live to the browser over WebSockets
+- **Smart WiFi + Hotspot Fallback Watchdog** — auto-joins your saved LAN WiFi and disables the SoftAP hotspot on connect; if LAN drops for 30 seconds (or on BOOT double-press on Page 1), the hotspot re-enables automatically so you are never locked out
+- **WiFi Pentest Suite** — channel-hopping 802.11 packet analyzer + `.pcap` capture, targeted deauth (5 methods), EvilAP + Karma captive portals, host ARP/TCP recon, and MAC spoofing
+- **Cloud OTA + Automated CI** — check & install firmware + LittleFS Web UI updates straight from GitHub Releases/Pages with on-screen progress bar and PSRAM staging; every push to `main` automatically builds and publishes updated binaries via `.github/workflows/build-ota.yml`
+- **MCP Server** — 12 tools so AI assistants can enumerate scripts, run payloads, and read device state (see [`docs/MCP.md`](docs/MCP.md))
+- **Encrypted Everything** — AES-256-GCM encryption at rest for scripts, logs, settings, and captures
+
+## Notification Sync API
+
+External companion apps, scripts, or webhooks can push popups to the dongle's screen (over HTTP LAN/AP or BLE Companion RPC):
+
+```bash
+# Push a notification (durationMs optional; auto-scaled 3000–10000 ms from text length)
+curl -X POST http://<device-ip>/api/notify \
+  -H "Content-Type: application/json" \
+  -H "Cookie: <session>" \
+  -d '{"app":"Discord","title":"New message","body":"Build v2.1.0 is live!","led":true}'
+
+# Inspect active notification, queue depth, and recent history
+curl http://<device-ip>/api/notify
+
+# Dismiss current popup (returns immediately to previous screen)
+curl -X POST http://<device-ip>/api/notify/dismiss
+
+# Clear active popup and queued notifications
+curl -X DELETE http://<device-ip>/api/notify
+```
 
 ## Quick start
 
 ### 1. Flash (easiest: browser)
 
-Open the [Web Flasher](https://hellozsoza.github.io/LilyStrike-Plus/) in Chrome or Edge,
-plug the T-Dongle-S3 Plus in (hold **BOOT** while plugging in if the serial port does not appear),
-click **Connect & Install** — patched v1.1.0-plus firmware + web UI install in one pass. No toolchain needed.
-(Re-flash/update also possible later over WiFi from the web UI.)
+Open the [Web Flasher](https://hellozsoza.github.io/LilyStrike-Plus/) in Chrome or Edge, plug the T-Dongle-S3 Plus in (hold **BOOT** while plugging in if the serial port does not appear), and click **Connect & Install** — firmware + web UI install in one pass. Later updates can be pulled directly over WiFi via **Cloud OTA** (from the Web UI or Physical UI Page 7).
 
 ### 2. Build & flash (from source)
 
 ```bash
 # requirements: PlatformIO CLI (pip install platformio)
 cd LilyStrike
-pio run -t upload          # firmware
-pio run -t uploadfs        # web UI (LittleFS image)
+pio run -e t-dongle-s3-plus -t upload      # firmware
+pio run -e t-dongle-s3-plus -t uploadfs    # web UI (LittleFS image)
 ```
 
-Insert a **microSD card** (FAT32, any size up to 256 GB tested). The card stores scripts, logs, and captures — all encrypted.
+Insert a **microSD card** (FAT32) to store encrypted scripts, logs, captures, Flipper `.ir` files, and SD config backups.
 
 ### 3. First connection
 
-1. Power the dongle from any USB port. After boot the LCD shows the AP name and IP.
+1. Power the dongle from any USB port. On boot the LED blinks 2× orange / 2× teal and the screen opens on the **Status** page showing the IP.
 2. Join the WiFi access point:
    - SSID: `Dongle-Setup`
    - Password: `dongle1234`
 3. Browse to **http://192.168.4.1** (or `http://lilystrike.local`).
-4. Log in — default `admin` / `admin`.
-5. Accept the EULA, then **immediately change** the web password (Settings → Login) and the AP credentials (Settings → WiFi).
-
-### 4. Run your first payload
-
-Plug the dongle into the **target** computer's USB port (it presents itself as an HID keyboard). In the web UI, open **BadUSB**, write a script:
-
-```
-REM open a terminal on Windows and print hello
-DELAY 1000
-GUI r
-DELAY 500
-STRING cmd
-ENTER
-DELAY 800
-STRING echo hello from LilyStrike
-ENTER
-```
-
-Press **▶ Run**. The target types it out with human-speed timing.
-
-### 5. Join the device to your network (optional)
-
-Either run a script containing:
-
-```
-CONNECT_AP YourNetwork yourPassword
-```
-
-or use the WiFi Tools page. Once joined, the device is reachable at its DHCP address *and* still exposes its own AP — both interfaces work simultaneously.
-
-### 6. Enable the AI interface (optional)
-
-Settings → **MCP enabled**, set a token (Settings → MCP), and point any MCP client at `POST http://<device-ip>/mcp` with the header `X-MCP-Token: <your-token>`. See [`docs/MCP.md`](docs/MCP.md).
+4. Log in — default `admin` / `admin`, accept the EULA, and change the login & WiFi credentials under **Settings**.
+5. Optionally connect the dongle to your LAN WiFi under **Settings → WiFi**; it remembers the network across boots, disables its hotspot once connected, and automatically brings the hotspot back if LAN drops for 30 s.
 
 ## Defaults cheat-sheet
 
@@ -121,53 +120,33 @@ Settings → **MCP enabled**, set a token (Settings → MCP), and point any MCP 
 | AP password | `dongle1234` | Settings → WiFi |
 | Web login | `admin` / `admin` | Settings → Login |
 | mDNS name | `lilystrike.local` | Settings → Hostname |
+| BadUSB layout | `hu_HU` (Hungarian) | Settings / per-script |
+| BLE radio | Asleep at boot (on-demand Pairing Mode) | Web UI → Bluetooth / Page 3 |
 | MCP server | disabled | Settings → MCP |
 | Encryption password | *(empty — encryption disabled)* | Settings → Encryption |
 
-## Web flasher (no-toolchain install)
+## Web flasher & Cloud OTA pipeline
 
-The [`flasher/`](flasher/) folder is a self-contained browser flasher
-(ESP Web Tools): open the page in Chrome/Edge, click Connect, and the
-firmware + web UI install over USB in one pass — no PlatformIO needed.
-
-- **Live now**: [LilyStrike Plus Web Flasher](https://hellozsoza.github.io/LilyStrike-Plus/)
-  (GitHub Pages, rebuilt per release with `python3 tools/package_flasher.py`).
-- **Localhost**: `python3 flasher/serve.py` → http://localhost:8722
-  (localhost counts as a secure context, so Web Serial works).
-
-Firefox/Safari are not supported (no Web Serial) — the page says so and
-falls back to the PlatformIO route below.
-
-## Example payloads
-
-The [`examples/`](examples/) folder ships ready-made payloads: download-and-run
-for Windows/Linux/macOS, a multi-OS `DETECT_OS` fingerprinting demo, and
-document/picture exfiltration scripts that stage files onto the dongle's
-encrypted SD card via USB storage. See [`examples/README.md`](examples/README.md).
+- **Live Web Flasher**: [LilyStrike Plus Web Flasher](https://hellozsoza.github.io/LilyStrike-Plus/) (ESP Web Tools on GitHub Pages, plus direct `.bin` download).
+- **Localhost**: `python3 flasher/serve.py` → `http://localhost:8722`.
+- **Automated CI**: `.github/workflows/build-ota.yml` builds `firmware.bin` and `littlefs.bin` on pushes to `main`, updates `flasher/manifest.json` via `tools/update_manifest.py` (embedding the real `esp_app_desc_t` ELF SHA-256 for exact Cloud OTA version matching), and publishes to GitHub Pages.
 
 ## Repository layout
 
 ```
 LilyStrike/
+├── .github/workflows/ automated PlatformIO + Cloud OTA GitHub Actions CI
 ├── boards/            board definitions (dongles3-plus.json + dongles3.json)
-├── src/               firmware sources (one file per subsystem, incl. ir.cpp & media.cpp)
-├── include/           headers + pin map
-├── data/www/          web UI (flashed to LittleFS with uploadfs)
-├── flasher/           ESP Web Tools browser flasher + v1.1.0-plus binaries
-├── examples/          ready-made payload scripts (install / exfil / multi-OS)
-├── tools/             flasher packager & external-access relay
-├── docs/              documentation
+├── src/               firmware modules (phys_ui, notify, ble_*, ir, media, totp,
+│                      desk_timer, serial_bridge, cloud_ota, theme, webserver, ...)
+├── include/           headers, version.h & pin map
+├── data/www/          Gruvbox / themed web UI (flashed to LittleFS)
+├── flasher/           ESP Web Tools browser flasher + latest binaries & manifest
+├── examples/          ready-made DuckyScript payloads
+├── tools/             update_manifest.py, flasher packager & relay server
+├── docs/              DUCKYSCRIPT.md, WEB-UI.md, MCP.md, SECURITY.md, TROUBLESHOOTING.md
 └── platformio.ini     build config (default_envs = t-dongle-s3-plus)
 ```
-
-## Screens
-
-| | |
-|---|---|
-| ![BadUSB Script Studio](screenshots/badusb.png) | ![WiFi Tools](screenshots/wifi_tools.png) |
-| ![Live Control](screenshots/live_control.png) | ![Settings](screenshots/settings.png) |
-
-More on every page in the [Web UI Guide](docs/WEB-UI.md).
 
 ## Documentation
 
@@ -182,9 +161,10 @@ More on every page in the [Web UI Guide](docs/WEB-UI.md).
 ## Building from source
 
 - **Platform:** pioarduino fork of `platform-espressif32` pinned to `55.03.313` (Arduino-ESP32 3.3.13 / ESP-IDF 5.5).
-- **USB mode:** `ARDUINO_USB_MODE=0` (TinyUSB) is required for HID; `CDC_ON_BOOT=0` because the TinyUSB stack is owned by the keyboard.
-- **Raw WiFi TX:** the deauth/PCAP stack overrides a symbol in the WiFi library with `-Wl,-zmuldefs`. Don't remove that flag.
-- **Key libraries:** `ESP32Async/AsyncTCP`, `ESP32Async/ESPAsyncWebServer`, `ArduinoJson`, `Adafruit ST7735`, `pololu APA102`, `IRremoteESP8266`, `PNGdec`, `JPEGDEC`, `AnimatedGIF`.
+- **Memory:** Global PSRAM heap overflow enabled at boot (`heap_caps_malloc_extmem_enable(1024)`); tasks performing NVS/LittleFS/OTA flash operations keep stacks in internal DRAM.
+- **USB mode:** `ARDUINO_USB_MODE=0` (TinyUSB) is required for HID; `CDC_ON_BOOT=0` because TinyUSB owns the composite device.
+- **Raw WiFi TX:** the deauth/PCAP stack overrides a symbol in the WiFi library with `-Wl,-zmuldefs`.
+- **Key libraries:** `ESP32Async/AsyncTCP`, `ESP32Async/ESPAsyncWebServer`, `ArduinoJson`, `NimBLE-Arduino`, `Adafruit ST7735`, `pololu APA102`, `IRremoteESP8266`, `PNGdec`, `JPEGDEC`, `AnimatedGIF`.
 
 ## License / disclaimer
 

@@ -11,6 +11,7 @@
 #include "ducky.h"
 #include "hw.h"
 #include "media.h"
+#include "notify.h"
 #include "theme.h"
 #include "totp.h"
 #include "version.h"
@@ -496,6 +497,7 @@ void renderStandaloneTimer() {
 
 void handle() {
     if (s_page == PAGE_OFF) return;
+    if (notify::isShowing()) return; // don't overwrite active notification overlay
     // Clock ticks only when the real second changes (never when unsynced)
     if (s_page == PAGE_CLOCK) {
         time_t now = time(nullptr);
@@ -511,6 +513,7 @@ void handle() {
 
 bool onShortPress() {
     if (cloudota::isRunning()) return true;
+    if (notify::dismiss()) return true;
     if (desktimer::isAlarmActive()) {
         desktimer::stopAlarm();
         s_dirty = true;
@@ -527,6 +530,7 @@ bool onShortPress() {
 
 void onDoublePress() {
     if (cloudota::isRunning()) return;
+    if (notify::dismiss()) return;
     if (desktimer::isAlarmActive()) {
         desktimer::stopAlarm();
         s_dirty = true;
@@ -579,6 +583,7 @@ void onDoublePress() {
 
 void onLongPress() {
     if (cloudota::isRunning()) return;
+    if (notify::dismiss()) return;
     if (desktimer::isAlarmActive()) {
         desktimer::stopAlarm();
         s_dirty = true;

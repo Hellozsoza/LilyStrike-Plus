@@ -265,6 +265,16 @@ void screenClear() {
     }
 }
 
+bool screenHasLastText() {
+    return s_showingText && s_lastText.length() > 0;
+}
+
+void screenRestoreLastText() {
+    if (s_showingText && s_lastText.length()) {
+        screenText(s_lastText, s_lastFg, s_lastBg);
+    }
+}
+
 void screenText(const String& t, uint16_t fg565, uint16_t bg565) {
     media::clearCurrent();
     desktimer::setShowOnScreen(false);

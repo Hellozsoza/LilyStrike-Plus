@@ -36,6 +36,8 @@ uint16_t screenWidth();
 uint16_t screenHeight();
 void screenClear();                 // fill black
 void screenText(const String& t, uint16_t fg565 = 0x07E0, uint16_t bg565 = 0x0000);
+bool screenHasLastText();
+void screenRestoreLastText();
 // Flicker-free Gruvbox progress bar + percentage (0..100) for OTA & uploads.
 void screenProgress(const String& title, const String& subtitle, int pct, uint16_t barColor565 = 0xFC03);
 void tftLock();

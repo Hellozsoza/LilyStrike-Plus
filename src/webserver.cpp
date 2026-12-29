@@ -53,6 +53,7 @@
 #include "totp.h"
 #include "serial_bridge.h"
 #include "desk_timer.h"
+#include "notify.h"
 #include "phys_ui.h"
 #include "theme.h"
 #include "media.h"
@@ -2042,6 +2043,45 @@ static void hPhysUiRefresh() {
     json(200, physui::statusJson());
 }
 
+// ---- Notification Sync Overlay (3-10s timed popup) -------------------------
+static void hNotifyGet() {
+    requireAuth(); if (!isAuthed()) return;
+    json(200, notify::statusJson());
+}
+static void hNotifyPush() {
+    requireAuth(); if (!isAuthed()) return;
+    JsonDocument doc;
+    if (deserializeJson(doc, server.arg("plain"))) {
+        return jsonErr(400, "invalid JSON");
+    }
+    String app   = doc["app"]   | (doc["source"] | "");
+    String title = doc["title"] | "";
+    String body  = doc["body"]  | (doc["text"] | (doc["message"] | ""));
+    uint32_t dur = doc["durationMs"] | 0U;
+    bool led     = doc["led"].is<bool>() ? doc["led"].as<bool>() : true;
+    if (!title.length() && !body.length()) {
+        return jsonErr(400, "title or body required");
+    }
+    auto res = notify::push(app, title, body, dur, led);
+    JsonDocument out;
+    out["ok"]         = res.ok;
+    out["id"]         = res.id;
+    out["durationMs"] = res.durationMs;
+    out["queued"]     = (uint32_t)res.queued;
+    String s; serializeJson(out, s);
+    json(200, s);
+}
+static void hNotifyDismiss() {
+    requireAuth(); if (!isAuthed()) return;
+    bool dismissed = notify::dismiss();
+    json(200, String("{\"ok\":true,\"dismissed\":") + (dismissed ? "true" : "false") + "}");
+}
+static void hNotifyClear() {
+    requireAuth(); if (!isAuthed()) return;
+    notify::clearAll();
+    json(200, "{\"ok\":true}");
+}
+
 // ---- Unified Theme System (Web UI + ST7735 Screen UI) ----------------------
 static void hThemeGet() {
     requireAuth(); if (!isAuthed()) return;
@@ -2609,6 +2649,10 @@ void setupRoutes() {
     server.on("/api/physui", HTTP_GET, hPhysUiGet);
     server.on("/api/physui", HTTP_POST, hPhysUiSet);
     server.on("/api/physui/refresh", HTTP_POST, hPhysUiRefresh);
+    server.on("/api/notify", HTTP_GET, hNotifyGet);
+    server.on("/api/notify", HTTP_POST, hNotifyPush);
+    server.on("/api/notify", HTTP_DELETE, hNotifyClear);
+    server.on("/api/notify/dismiss", HTTP_POST, hNotifyDismiss);
     server.on("/api/theme", HTTP_GET, hThemeGet);
     server.on("/api/theme", HTTP_POST, hThemeSet);
     server.on("/api/settings", HTTP_POST, hSettings);

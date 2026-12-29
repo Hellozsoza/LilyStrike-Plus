@@ -4,6 +4,7 @@
 #include "desk_timer.h"
 #include "config.h"
 #include "hw.h"
+#include "notify.h"
 #include "phys_ui.h"
 #include <ArduinoJson.h>
 
@@ -189,7 +190,7 @@ void handle() {
             s_lastDrawMs   = now;
             s_lastRendered = curDisp;
             if (onPhysTimer) physui::requestRedraw(physui::PAGE_TIMER);
-            else if (s_showScreen) physui::renderStandaloneTimer();
+            else if (s_showScreen && !notify::isShowing()) physui::renderStandaloneTimer();
         }
     }
 }

@@ -22,6 +22,7 @@
 #include "totp.h"
 #include "serial_bridge.h"
 #include "desk_timer.h"
+#include "notify.h"
 #include "phys_ui.h"
 #include "theme.h"
 #include "cloud_ota.h"
@@ -227,6 +228,7 @@ void loop() {
     serialbridge::handle();
     desktimer::handle();
     physui::handle();
+    notify::handle();
     // Hotspot client connect indicator: 1.5 s solid teal LED (non-blocking)
     if (s_apClientJoined) {
         s_apClientJoined = false;
