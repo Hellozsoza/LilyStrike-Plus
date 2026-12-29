@@ -6,7 +6,7 @@
 
 **Advanced pentest, BadUSB, BLE, IR remote & smart-dongle toolkit for the LILYGO T-Dongle-S3 Plus**
 
-Fork of [SaturnsVoid/LilyStrike](https://github.com/SaturnsVoid/LilyStrike) extensively expanded for the **LILYGO T-Dongle-S3 Plus** (**v2.1.0**) with a multi-page physical UI, on-demand BLE companion/HID/scanner stack, Flipper Zero `.ir` parser & IR macro scheduler, TOTP hardware token, Serial-to-WebSocket bridge, PNG/JPG/GIF display, notification sync overlay, unified theming, and automated Cloud OTA via GitHub Actions.
+Fork of [SaturnsVoid/LilyStrike](https://github.com/SaturnsVoid/LilyStrike) extensively expanded for the **LILYGO T-Dongle-S3 Plus** (**v2.1.1**) with a multi-page physical UI, on-demand BLE companion/HID/scanner stack, Flipper Zero `.ir` parser & IR macro scheduler, TOTP hardware token, Serial-to-WebSocket bridge, PNG/JPG/GIF display, notification sync overlay, unified theming, and automated Cloud OTA via GitHub Actions.
 
 > ⚠️ **AUTHORIZED USE ONLY.** LilyStrike is a penetration-testing tool. Using it against computers, networks, or WiFi systems you do not own or have *written* permission to test is illegal in most jurisdictions. The firmware displays an End-User License Agreement on first use and logs every action to an encrypted log on the card. You are responsible for how you use it.
 
@@ -73,7 +73,7 @@ External companion apps, scripts, or webhooks can push popups to the dongle's sc
 curl -X POST http://<device-ip>/api/notify \
   -H "Content-Type: application/json" \
   -H "Cookie: <session>" \
-  -d '{"app":"Discord","title":"New message","body":"Build v2.1.0 is live!","led":true}'
+  -d '{"app":"Discord","title":"New message","body":"Build v2.1.1 is live!","led":true}'
 
 # Inspect active notification, queue depth, and recent history
 curl http://<device-ip>/api/notify
@@ -125,11 +125,18 @@ Insert a **microSD card** (FAT32) to store encrypted scripts, logs, captures, Fl
 | MCP server | disabled | Settings → MCP |
 | Encryption password | *(empty — encryption disabled)* | Settings → Encryption |
 
-## Web flasher & Cloud OTA pipeline
+## Web flasher & automatic CI Cloud OTA pipeline
 
 - **Live Web Flasher**: [LilyStrike Plus Web Flasher](https://hellozsoza.github.io/LilyStrike-Plus/) (ESP Web Tools on GitHub Pages, plus direct `.bin` download).
 - **Localhost**: `python3 flasher/serve.py` → `http://localhost:8722`.
-- **Automated CI**: `.github/workflows/build-ota.yml` builds `firmware.bin` and `littlefs.bin` on pushes to `main`, updates `flasher/manifest.json` via `tools/update_manifest.py` (embedding the real `esp_app_desc_t` ELF SHA-256 for exact Cloud OTA version matching), and publishes to GitHub Pages.
+
+### How automatic CI Cloud OTA works
+
+1. **Push trigger**: Every push to `main` touching firmware (`src/`, `include/`, `platformio.ini`, `boards/`) or Web UI (`data/www/`) triggers `.github/workflows/build-ota.yml`.
+2. **Build & hash**: GitHub Actions compiles `firmware.bin` and `littlefs.bin` with PlatformIO (`t-dongle-s3-plus`), hashes `data/www/` into `data/www/build_id.txt`, and runs `python3 tools/update_manifest.py --manifest`.
+3. **Exact version fingerprinting**: `tools/update_manifest.py` extracts the ESP-IDF `esp_app_desc_t.app_elf_sha256` directly from `firmware.bin` (matching what `esp_app_get_description()` reports on the dongle), reads `FW_VERSION` from `include/version.h`, and updates `flasher/manifest.json` with SHA-256 checksums for every partition.
+4. **Publish**: CI commits the refreshed `flasher/` artifacts back to `main` and deploys GitHub Pages, making the new release immediately live for both the browser flasher and Cloud OTA.
+5. **On-device / Web UI update**: Checking for updates (Web UI **Settings → Cloud OTA** or **Physical UI Page 7**) fetches `manifest.json`, compares `appSha256` and `webuiHash` against the running firmware, and only offers an update when a newer build exists. Installing stages the download in PSRAM (or SD) and flashes firmware + LittleFS with a live progress bar on both the Web UI and ST7735 screen.
 
 ## Repository layout
 
