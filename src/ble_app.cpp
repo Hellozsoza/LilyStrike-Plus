@@ -399,7 +399,7 @@ static void ensureServerReady() {
         logLine("bleapp: failed to create NimBLEServer");
         return;
     }
-    s_server->setCallbacks(&s_srvCb);
+    s_server->setCallbacks(&s_srvCb, false);
     s_server->advertiseOnDisconnect(false);
 
     NimBLEService* svc = s_server->createService(UUID_SERVICE);
